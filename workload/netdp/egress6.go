@@ -140,19 +140,18 @@ func hasEgress6(coll *ebpf.Collection) bool {
 	return true
 }
 
-// fillEgress6Locked fills a new object's maps for the IPv6 egress, what limits the allows
-// before the source and the allows.
+// fillEgress6Locked fills a new object's maps for the IPv6 egress. The source is last: if
+// something did not go in, the object has none and lets nothing out over IPv6. That is no
+// reason to refuse the object, which has the pods' other traffic to carry.
 func (d *Datapath) fillEgress6Locked(coll *ebpf.Collection) error {
 	if !hasEgress6(coll) {
 		return nil
 	}
-	if err := d.syncLimits6Locked(coll); err != nil {
+	// The allows also without the limits: SetLocal6 may bring those and the source later.
+	if err := errors.Join(d.syncLimits6Locked(coll), syncAllow6(coll, d.egress6)); err != nil {
 		return err
 	}
-	if err := coll.Maps[mapSNATCfg6].Put(uint32(0), d.snat6); err != nil {
-		return err
-	}
-	return syncAllow6(coll, d.egress6)
+	return coll.Maps[mapSNATCfg6].Put(uint32(0), d.snat6)
 }
 
 func syncAllow6(coll *ebpf.Collection, egress6 map[egressAllow6Key]uint8) error {
@@ -204,13 +203,15 @@ func replaceMap[K, V comparable](m *ebpf.Map, want map[K]V) error {
 	if err := it.Err(); err != nil {
 		return err
 	}
-	put := func() (err error) {
+	put := func() error {
 		for k, v := range want {
 			if old, ok := have[k]; !ok || old != v {
-				err = errors.Join(err, m.Put(k, v))
+				if err := m.Put(k, v); err != nil {
+					return err // not one for each of the entries that find no room
+				}
 			}
 		}
-		return err
+		return nil
 	}
 	remove := func() (err error) {
 		for k := range have {
@@ -259,6 +260,13 @@ func (d *Datapath) egress6MissingLocked() error {
 	return errors.Join(errs...)
 }
 
+// never6 reports whether p is in a range that no declaration opens.
+func never6(p netip.Prefix) bool {
+	return slices.ContainsFunc(workload.EgressExcepts, func(e workload.EgressExcept) bool {
+		return e.Hard && e.Prefix.Bits() <= p.Bits() && e.Prefix.Contains(p.Addr())
+	})
+}
+
 // SetLocal6 replaces the node's own IPv6 addresses, which no egress reaches, and the IPv6
 // networks it is on. Like the private IPv4 ranges, one of these is reached only by a rule at
 // least as specific as it is: "::/0" stands for the internet, not for the node's neighbours,
@@ -269,17 +277,15 @@ func (d *Datapath) SetLocal6(addrs []netip.Addr, nets []netip.Prefix) error {
 	defer d.mu.Unlock()
 	d.localAddrs6 = map[[16]byte]bool{}
 	for _, a := range addrs {
-		if a.Is6() {
+		// What no egress reaches anyway takes no room: each pod's veth has a link-local one.
+		if a.Is6() && !never6(netip.PrefixFrom(a, a.BitLen())) {
 			d.localAddrs6[a.As16()] = true
 		}
 	}
 	want := []netip.Prefix{}
 	for _, p := range nets {
 		p = p.Masked()
-		hard := slices.ContainsFunc(workload.EgressExcepts, func(e workload.EgressExcept) bool {
-			return e.Hard && e.Prefix.Bits() <= p.Bits() && e.Prefix.Contains(p.Addr())
-		})
-		if p.Addr().Is6() && !hard && !slices.Contains(want, p) {
+		if p.Addr().Is6() && !never6(p) && !slices.Contains(want, p) {
 			want = append(want, p)
 		}
 	}

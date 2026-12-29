@@ -7,7 +7,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,8 +243,8 @@ func (r *deafRuntime) ListPodSandbox(ctx context.Context, req *criapi.ListPodSan
 	return r.gateRuntime.ListPodSandbox(ctx, req)
 }
 
-// The node's IPv6 networks reach the datapath also while the container set is not known or
-// the runtime does not answer, and trouble with them does not hold up the IPv4 addresses.
+// The sync tells the datapath of the node's IPv4 addresses once the container set is known and
+// the runtime answers.
 func TestEndpointSyncTellsOfTheNode(t *testing.T) {
 	ctx := context.Background()
 	dp := &rebootDatapath{}
@@ -250,26 +252,185 @@ func TestEndpointSyncTellsOfTheNode(t *testing.T) {
 	deaf := &deafRuntime{gateRuntime: rt}
 	engine := newEngine(deaf, dp, nil)
 	defer engine.Close()
-	var listErr error
-	s := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler),
-		nodeIPv6: func() ([]netip.Addr, []netip.Prefix, error) { return nil, nil, listErr }}
-	told := func(when string, node4, node6 int) {
+	s := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler)}
+	told := func(when string, want int) {
 		t.Helper()
-		dp.node4, dp.node6 = 0, 0
+		dp.node4 = 0
 		s.run(ctx)
-		if dp.node4 != node4 || dp.node6 != node6 {
-			t.Errorf("%s: told %d times of the IPv4 addresses, %d of the IPv6 networks; want %d, %d", when, dp.node4, dp.node6, node4, node6)
+		if dp.node4 != want {
+			t.Errorf("%s: told %d times of the IPv4 addresses, want %d", when, dp.node4, want)
 		}
 	}
-	told("container set not known", 0, 1)
+	told("container set not known", 0)
 	if err := engine.Apply(ctx, []workload.Spec{{Name: "web", Image: "a:1", Network: workload.NetworkPod}}); err != nil {
 		t.Fatal(err)
 	}
-	told("container set known", 1, 1)
-	dp.node6Err = errors.New("no room")
-	told("the IPv6 networks do not go in", 1, 1)
+	told("container set known", 1)
+	deaf.err = errors.New("no runtime")
+	told("the runtime does not answer", 0)
+}
+
+// Networks that cannot be listed leave the datapath with those it has.
+func TestNodeNetworksNotListed(t *testing.T) {
+	dp := &rebootDatapath{}
+	var listErr error
+	s := &endpointSync{dp: dp, logger: slog.New(slog.DiscardHandler),
+		nodeIPv6: func() ([]netip.Addr, []netip.Prefix, error) { return nil, nil, listErr }}
+	s.node6()
+	if dp.node6 != 1 {
+		t.Fatalf("told %d times of the networks, want 1", dp.node6)
+	}
 	listErr = errors.New("interrupted")
-	told("the IPv6 addresses cannot be listed", 1, 0)
-	listErr, deaf.err = nil, errors.New("no runtime")
-	told("the runtime does not answer", 0, 1)
+	s.node6()
+	if dp.node6 != 1 {
+		t.Error("told of networks that could not be listed")
+	}
+}
+
+// netsDatapath notes the node's IPv6 networks that it knew when a SetEndpoints brought pods.
+type netsDatapath struct {
+	gateDatapath
+	nets, atSync []netip.Prefix
+}
+
+func (d *netsDatapath) SetLocal6(_ []netip.Addr, nets []netip.Prefix) error {
+	d.nets = nets
+	return nil
+}
+
+func (d *netsDatapath) SetEndpoints(eps []workload.Endpoint) error {
+	if len(eps) > 0 {
+		d.atSync = d.nets
+	}
+	return d.gateDatapath.SetEndpoints(eps)
+}
+
+// slowRuntime is a gateRuntime that calls asked before it says what address a pod has.
+type slowRuntime struct {
+	*gateRuntime
+	asked func()
+}
+
+func (r *slowRuntime) PodSandboxStatus(ctx context.Context, req *criapi.PodSandboxStatusRequest) (*criapi.PodSandboxStatusResponse, error) {
+	r.asked()
+	return r.gateRuntime.PodSandboxStatus(ctx, req)
+}
+
+// A pushed pod gets its egress, and starts, only after the networks were read that the node
+// has joined since the last look, also those it joined while the runtime was asked about the pod.
+func TestNodeNetworksReadBeforeAPushedPod(t *testing.T) {
+	home, joined := netip.MustParsePrefix("2001:db8:a::/64"), netip.MustParsePrefix("2001:db8:b::/64")
+	nets := []netip.Prefix{home}
+	rt := &slowRuntime{gateRuntime: &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}}
+	rt.asked = func() {
+		if len(rt.ctrs) > 0 { // the sync asks: the container is there
+			nets = []netip.Prefix{home, joined}
+		}
+	}
+	dp := &netsDatapath{gateDatapath: gateDatapath{attached: true}}
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	logger := slog.New(slog.DiscardHandler)
+	s := &endpointSync{engine: engine, dp: dp, logger: logger,
+		nodeIPv6: func() ([]netip.Addr, []netip.Prefix, error) { return nil, nets, nil }}
+	s.node6() // as at the start
+	req := containersReq(100, "a")
+	req.Containers[0].Network = workload.NetworkPod
+	if _, err := (&workloadService{engine: engine, sync: s, conn: 1, logger: logger}).ApplyContainers(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.starts) != 1 {
+		t.Fatalf("started %v, want the pushed container", rt.starts)
+	}
+	if !slices.Contains(dp.atSync, joined) {
+		t.Errorf("the pod got its egress while the datapath knew the networks %v, without %v", dp.atSync, joined)
+	}
+}
+
+// Of two that read the networks at once, the one with the older list does not have the last word.
+func TestNodeNetworksOlderListDoesNotWin(t *testing.T) {
+	older, newer := netip.MustParsePrefix("2001:db8:a::/64"), netip.MustParsePrefix("2001:db8:b::/64")
+	dp := &netsDatapath{}
+	listed, goOn := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	s := &endpointSync{dp: dp, logger: slog.New(slog.DiscardHandler),
+		nodeIPv6: func() ([]netip.Addr, []netip.Prefix, error) {
+			if calls.Add(1) == 1 {
+				close(listed)
+				<-goOn // held up between the list and the datapath
+				return nil, []netip.Prefix{older}, nil
+			}
+			return nil, []netip.Prefix{newer}, nil
+		}}
+	first, second := make(chan struct{}), make(chan struct{})
+	go func() { defer close(first); s.node6() }()
+	<-listed
+	go func() { defer close(second); s.node6() }()
+	select {
+	case <-second:
+	case <-time.After(100 * time.Millisecond): // it waits for the first
+	}
+	close(goOn)
+	<-first
+	<-second
+	if !slices.Equal(dp.nets, []netip.Prefix{newer}) {
+		t.Errorf("the datapath has %v, want %v", dp.nets, newer)
+	}
+}
+
+// hungRuntime is a gateRuntime that does not answer until its context ends.
+type hungRuntime struct {
+	*gateRuntime
+	called chan struct{}
+}
+
+func (r *hungRuntime) ListPodSandbox(ctx context.Context, _ *criapi.ListPodSandboxRequest) (*criapi.ListPodSandboxResponse, error) {
+	select {
+	case r.called <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A runtime that hangs holds up the converge, for minutes with each call. The datapath hears
+// of the node's IPv6 networks all the same.
+func TestNodeNetworksWhileTheRuntimeHangs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	rt := &hungRuntime{gateRuntime: &gateRuntime{pods: map[string]*criapi.PodSandbox{}, ctrs: map[string]*criapi.Container{}}, called: make(chan struct{}, 1)}
+	dp := &rebootDatapath{}
+	engine := newEngine(rt, dp, nil)
+	defer engine.Close()
+	defer cancel() // before Close, which waits for the converge
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	_ = engine.Apply(gone, nil) // now there is a set, which the converge asks the runtime about
+	<-rt.called
+	listed := make(chan struct{})
+	s := &endpointSync{engine: engine, dp: dp, logger: slog.New(slog.DiscardHandler),
+		nodeIPv6: func() ([]netip.Addr, []netip.Prefix, error) {
+			select {
+			case listed <- struct{}{}:
+			case <-ctx.Done():
+			}
+			return nil, nil, nil
+		}}
+	go s.start(ctx, time.Millisecond)
+	next := func(when string) {
+		t.Helper()
+		select {
+		case <-listed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the networks are not read", when)
+		}
+	}
+	next("at the start")
+	select {
+	case <-rt.called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no converge")
+	}
+	for range 3 {
+		next("while the converge hangs")
+	}
 }

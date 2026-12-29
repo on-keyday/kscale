@@ -326,8 +326,8 @@ type Datapath struct {
 	// egress holds every pod's egress allows (netdp_egress_allow).
 	egress map[egressAllowKey]uint8
 	// egress6 is egress for the IPv6 destinations (netdp_egress_allow6), snat6 the source
-	// they are reached from. localAddrs6 are the node's own IPv6 addresses, nets6 the
-	// networks it is on (nil: not known); egress6.go.
+	// they are reached from. localAddrs6 are the node's own IPv6 addresses, but for
+	// those that no declaration opens (never6), nets6 the networks it is on (nil: not known); egress6.go.
 	egress6     map[egressAllow6Key]uint8
 	snat6       snat6Cfg
 	localAddrs6 map[[16]byte]bool
@@ -579,6 +579,7 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath, sum string) erro
 		coll.Close()
 		return fmt.Errorf("netdp: fill maps of %s: %w", objPath, err)
 	}
+	egress6Err := d.fillEgress6Locked(coll)
 
 	d.reserveSNATPortsLocked(coll)
 	old, running := d.coll, d.runningLocked()
@@ -586,8 +587,14 @@ func (d *Datapath) loadSpec(spec *ebpf.CollectionSpec, objPath, sum string) erro
 		coll.Close()
 		return err
 	}
-	d.coll, d.object, d.objectSum, d.mapsErr = coll, objPath, sum, nil // fillMaps wrote the whole state
+	d.coll, d.object, d.objectSum, d.mapsErr = coll, objPath, sum, nil // fillMaps wrote all that PodReady relies on
 	d.adopted = false
+	if egress6Err != nil {
+		// Only now: had the swap failed, the object before would run on with its source,
+		// and needs its networks. SetLocal6 tries again, and SetEndpoints for the allows.
+		d.nets6, d.snat6 = nil, snat6Cfg{}
+		d.logger.Warn("netdp: the pods reach nothing over IPv6 until the object takes what limits it", "object", objPath, "error", egress6Err)
+	}
 	d.recordReplacedLocked(running)
 	d.warnNoVIP6Locked()
 	if old != nil {
@@ -826,6 +833,8 @@ func newFence() (*ebpf.Program, error) {
 	return prog, nil
 }
 
+// fillMaps writes the desired state into a new object, but for the egress over IPv6
+// (fillEgress6Locked).
 func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 	if err := d.withholdLimitedLocked(coll); err != nil {
 		return err
@@ -843,7 +852,6 @@ func (d *Datapath) fillMaps(coll *ebpf.Collection) error {
 		writeConfirmed(coll, d.confirmed),
 		putMaxAge(coll, d.maxAge),   // before the allows it limits; coll has no others yet
 		d.syncSNATPortsLocked(coll), // before the allows, too: a pod without its ports draws from all
-		d.fillEgress6Locked(coll),
 		syncEgress(coll, d.egress),
 		d.fillNames(coll),
 		writeSNATCfg(coll, d.snat),
@@ -1578,8 +1586,9 @@ func (d *Datapath) SetEndpoints(eps []workload.Endpoint) error {
 		if err := d.writeLimits6Locked(); err != nil {
 			errs = append(errs, err)
 		}
+		// Nor is this: what had to go was pruned above.
 		if err := syncAllow6(d.coll, d.egress6); err != nil {
-			mapErrs = append(mapErrs, err)
+			errs = append(errs, err)
 		}
 		if err := syncEgress(d.coll, d.egress); err != nil {
 			mapErrs = append(mapErrs, err)

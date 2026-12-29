@@ -183,7 +183,8 @@ see the package comment of `desiredstate`.
   container without them. Before the control plane goes back as well, take the names out
   ([egress-by-name.md](egress-by-name.md#older-versions)).
 - **IPv6 destinations in a container's `egress`.** The same, and take them out before both go
-  back ([egress-ipv6.md](egress-ipv6.md#older-versions)).
+  back, or before an agent goes back that cannot reach the control plane
+  ([egress-ipv6.md](egress-ipv6.md#older-versions)).
 
 An l4lb agent or balancer object (`lb.o`) from before `allow_sources` and `deny_sources` is no
 exception: under a control plane that has them it drops everything sent to the port of such a

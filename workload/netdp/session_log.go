@@ -207,7 +207,8 @@ func (d *Datapath) closeLogLocked() {
 
 // recordReplacedLocked records the sessions of the object that ran before d.coll,
 // unless its table was carried over. Then those go that left from another address
-// than the new object's.
+// than the new object's, and those over IPv6 if the new object was built before them: it
+// uses none of them, and only prev knows the addresses that their IDs stand for.
 func (d *Datapath) recordReplacedLocked(prev *ebpf.Collection) {
 	if d.egressLog == nil {
 		return
@@ -216,6 +217,11 @@ func (d *Datapath) recordReplacedLocked(prev *ebpf.Collection) {
 		d.recordAllLocked(prev)
 	} else if prev != nil {
 		d.useTableLocked(prev, false)
+		if hasEgress6(prev) && !hasEgress6(d.coll) {
+			if err := d.endWhereLocked(prev, func(k snatKey) bool { return isID6(k.RemoteIP) }, nil); err != nil {
+				d.logger.Warn("netdp: egress sessions over IPv6 before an object without them", "error", err)
+			}
+		}
 		d.recordSNATIPLocked()
 		d.recordSNATIP6Locked()
 	}

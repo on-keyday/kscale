@@ -38,10 +38,10 @@ networks that the node is on. The node's neighbours have addresses of the intern
 IPv6, so `tcp:[::/0]:443` would reach them otherwise. These networks are those of the node's
 addresses (the /64 around an address that has none) and those that its main routing table
 reaches without a gateway, from /16 on. The agent logs them as `IPv6 networks of the node`,
-and looks for new ones when it starts and at each converge (30 seconds unless
-`--converge-interval` says otherwise), also while no control plane answers. Until it has read
-them once, and while it cannot write them into the datapath, nothing leaves over IPv6. If it
-cannot read them later, those it read last stay in force.
+and looks for new ones when it starts, right before a new container gets its egress, and every
+`--converge-interval` (30 seconds), also while no control plane answers or the container runtime
+hangs. Until it has read them once, and while it cannot write them into the datapath, nothing
+leaves over IPv6. If it cannot read them later, those it read last stay in force.
 
 ## Limits
 
@@ -67,6 +67,7 @@ cannot read them later, those it read last stay in force.
 |---|---|
 | `the loaded object was built before it` | load the new `netdp.o` |
 | `has no IPv6 address to send from` | the bound interface has no usable IPv6 address, or the agent has not read the node's networks yet or cannot write them: then `node IPv6 addresses and networks` in its log says why |
+| `until the object takes what limits it` | the node's addresses and networks, or the pods' entries, did not go into the object that was just loaded. The other traffic goes on, and the agent tries again every `--converge-interval` |
 | `has no IPv6 address` about a pod | the container is older than the pods' IPv6 addresses: make it again |
 
 `container diff` says `nothing is reachable over IPv6` if the node's agent is too old. If
@@ -80,7 +81,14 @@ for what was dropped.
   container's next `container apply`, in `apply_warnings`.
 - **An older agent that takes over the datapath of a newer one** ends the pods' IPv6
   egress at its first sync.
-- **An older `netdp.o`** passes nothing over IPv6. The other egress goes on.
+- **An older agent that cannot reach the control plane** restores the containers that the newer
+  one recorded (`--restore-after`), with the IPv6 entries, and refuses those that have any: one
+  that runs loses its ports and all its egress, and after a reboot it does not start. This
+  lasts until the control plane connects. So roll an agent back while the control plane is
+  reachable, and check with `node list` that the agent has connected (its record is then without
+  the entries), or take the IPv6 entries out first.
+- **An older `netdp.o`** passes nothing over IPv6. The other egress goes on. The connections
+  over IPv6 end when it is loaded.
 - **An older control plane** refuses the entries at `container apply`. If they were declared
   before it was rolled back, it sends them as it finds them: a newer agent takes them, an older
   one refuses the container, which loses its VIP ports as well. So take the IPv6 entries out

@@ -1,6 +1,7 @@
 package netdp
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/on-keyday/kscale/workload"
+	"github.com/on-keyday/kscale/workload/egresslog"
 	"github.com/on-keyday/kscale/workload/podnet"
 )
 
@@ -49,7 +51,7 @@ func loadEgress6ForTest(t *testing.T, opts ...Option) *Datapath {
 		"tcp:[::/0]:8443", "tcp:[2001:db8:a::22]:22")); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.fillMaps(d.coll); err != nil {
+	if err := errors.Join(d.fillMaps(d.coll), d.fillEgress6Locked(d.coll)); err != nil {
 		t.Fatal(err)
 	}
 	return d
@@ -416,7 +418,7 @@ func TestEgress6NeedsTheObject(t *testing.T) {
 	whole := d.coll
 	d.coll = old
 	defer func() { d.coll = whole }()
-	if err := d.fillMaps(old); err != nil {
+	if err := errors.Join(d.fillMaps(old), d.fillEgress6Locked(old)); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.egress6MissingLocked(); err == nil {
@@ -713,5 +715,190 @@ func TestReplaceMap(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("%v, want %v", got, want)
 		}
+	}
+}
+
+// before6 is the object as it was before IPv6 egress: without the maps of these names. Its
+// programs still have the code, which works on maps that nobody fills.
+func before6(t *testing.T) *ebpf.CollectionSpec {
+	t.Helper()
+	spec, err := ebpf.LoadCollectionSpec(objPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{mapAllow6, mapExcept6, mapLocalAddrs6, mapSNATCfg6, mapRemote6, mapRemote6Addr} {
+		spec.Maps["old_"+name] = spec.Maps[name]
+		delete(spec.Maps, name)
+		for _, p := range spec.Programs {
+			for i, ins := range p.Instructions {
+				if ins.IsLoadFromMap() && ins.Reference() == name {
+					p.Instructions[i] = ins.WithReference("old_" + name)
+				}
+			}
+		}
+	}
+	return spec
+}
+
+// An object from before IPv6 egress takes the session table over, but not the addresses that
+// the IDs in it stand for.
+func TestEgress6RecordedBeforeAnOlderObject(t *testing.T) {
+	d := loadEgress6ForTest(t, WithEgressLog(openLog(t, t.TempDir())))
+	d.mu.Lock()
+	d.recordTableLocked()
+	d.mu.Unlock()
+	settle()
+	port := send6(t, d, remote6A, ipprotoTCP, 40001, 443, 0x02)
+	_, port4 := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40002, 443, 0x02, false))
+	at := time.Now()
+	settle()
+	if err := d.loadSpec(before6(t), "old", ""); err != nil {
+		t.Fatal(err)
+	}
+	if hasEgress6(d.coll) {
+		t.Fatal("the object has IPv6 egress")
+	}
+	saved(t, d)
+	r, err := d.EgressSessions(context.Background(), egresslog.Query{Addr: netip.AddrPortFrom(node6, port), From: at, To: at})
+	if err != nil || len(r.Sessions) != 1 || len(r.Unknown) != 0 {
+		t.Fatalf("%+v, error %v; want one session", r, err)
+	}
+	if s := r.Sessions[0]; s.Open || s.Remote != netip.AddrPortFrom(remote6A, 443) || s.PodPort != 40001 {
+		t.Errorf("recorded -> %v from pod port %d, open %v; want %v, over", s.Remote, s.PodPort, s.Open, remote6A)
+	}
+	if _, p := sendOut(t, d, podSend(podIP, remoteWeb, 6, 40002, 443, 0x10, false)); p != port4 || p == 0 {
+		t.Errorf("the IPv4 session went from port %d to %d", port4, p)
+	}
+}
+
+// allowBoth lets the pod out over IPv4 as well as over IPv6.
+func allowBoth(t *testing.T, d *Datapath) {
+	t.Helper()
+	ep := pinEndpoint(t)
+	ep.Egress = append(ep.Egress, egressRules(t, "tcp:[::/0]:443")...)
+	if err := d.SetEndpoints([]workload.Endpoint{ep}); err == nil || d.mapsErr != nil {
+		t.Fatalf("%v, want it to say that nothing is reachable over IPv6 yet", err)
+	}
+}
+
+// Allows for IPv6 that find no room hold back no pod, neither at the load nor at the next sync.
+func TestEgress6AllowsWithoutRoom(t *testing.T) {
+	e, d, _ := nic6Env(t)
+	allowBoth(t, d)
+	if err := d.SetLocal6([]netip.Addr{node6}, []netip.Prefix{lanNet6}); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ebpf.LoadCollectionSpec(objPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Maps[mapAllow6].MaxEntries = 1
+	ep := pinEndpoint(t)
+	ep.Egress = append(ep.Egress, egressRules(t, "tcp:[::/0]:443", "tcp:[::/0]:8443")...)
+	if err := d.SetEndpoints([]workload.Endpoint{ep}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.loadSpec(spec, objPath, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetEndpoints([]workload.Endpoint{ep}); err == nil {
+		t.Error("the sync does not say that an allow is missing")
+	}
+	if d.mapsErr != nil {
+		t.Errorf("holds every pod: %v", d.mapsErr)
+	}
+	openSession(t, d, e)
+}
+
+// More addresses than the object holds stop the IPv6 egress, not the object.
+func TestEgress6TooManyAddresses(t *testing.T) {
+	e, d, syn := nic6Env(t)
+	allowBoth(t, d)
+	addrs := func(net string, n int) []netip.Addr {
+		out, a := []netip.Addr{node6}, netip.MustParseAddr(net)
+		for range n {
+			a = a.Next()
+			out = append(out, a)
+		}
+		return out
+	}
+	nets := []netip.Prefix{lanNet6}
+	check := func(when string, want uint32) {
+		t.Helper()
+		if ret := syn(d, remote6A); ret != want {
+			t.Errorf("%s: SYN: verdict %d, want %d", when, ret, want)
+		}
+		if ret := syn(d, neighbour6); ret != tcActShot {
+			t.Errorf("%s: SYN to the neighbour: verdict %d, want TC_ACT_SHOT", when, ret)
+		}
+		openSession(t, d, e) // over IPv4
+	}
+	// One for each pod veth.
+	if err := d.SetLocal6(addrs("fe80::1:0", 2000), nets); err != nil {
+		t.Errorf("many link-local addresses: %v", err)
+	}
+	check("many link-local addresses", tcActRedirect)
+
+	if err := d.SetLocal6(addrs("2001:db8:a::1:0", 2000), nets); err == nil {
+		t.Error("too many addresses: no error")
+	}
+	check("too many addresses", tcActShot)
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatalf("too many addresses: %v", err)
+	}
+	check("too many addresses, another object", tcActShot)
+	if err := d.BindInterface("nic0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetLocalAddrs([]netip.Addr{nodeIP}); err != nil { // looks for the source again
+		t.Fatal(err)
+	}
+	check("too many addresses, the source looked for", tcActShot)
+	if err := d.SetLocal6([]netip.Addr{node6}, nets); err != nil {
+		t.Fatal(err)
+	}
+	check("few addresses again", tcActRedirect)
+}
+
+// An object whose IPv6 maps cannot be filled runs without an IPv6 source, whatever the state
+// was before.
+func TestEgress6LoadsWithoutTheLimits(t *testing.T) {
+	e, d, syn := nic6Env(t)
+	allowBoth(t, d)
+	if err := d.SetLocal6([]netip.Addr{node6}, []netip.Prefix{lanNet6}); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ebpf.LoadCollectionSpec(objPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Maps[mapExcept6].MaxEntries = 1
+	if err := d.loadSpec(spec, objPath, ""); err != nil {
+		t.Fatal(err)
+	}
+	closed := func(when string) {
+		t.Helper()
+		if a := sourceAddr6(d.coll); a.IsValid() {
+			t.Errorf("%s: the object has the source %v", when, a)
+		}
+		if ret := syn(d, remote6A); ret != tcActShot {
+			t.Errorf("%s: SYN: verdict %d, want TC_ACT_SHOT", when, ret)
+		}
+		openSession(t, d, e)
+	}
+	closed("loaded")
+	if err := d.SetLocalAddrs([]netip.Addr{nodeIP}); err != nil {
+		t.Fatal(err)
+	}
+	closed("the source looked for")
+	if err := d.LoadObject(objPath); err != nil {
+		t.Fatal(err)
+	}
+	closed("an object with room, before the networks are read again")
+	if err := d.SetLocal6([]netip.Addr{node6}, []netip.Prefix{lanNet6}); err != nil {
+		t.Fatal(err)
+	}
+	if ret := syn(d, remote6A); ret != tcActRedirect {
+		t.Errorf("an object with room: SYN: verdict %d, want TC_ACT_REDIRECT", ret)
 	}
 }
