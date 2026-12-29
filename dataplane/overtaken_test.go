@@ -51,9 +51,11 @@ func (h *slowHooks) order() []netip.Addr {
 	return slices.Clone(h.taken)
 }
 
-// TestRunOldCallDoesNotOvertake: a call that the agent still works on when its connection
-// is lost ends before one that comes on the next connection begins.
-func TestRunOldCallDoesNotOvertake(t *testing.T) {
+// startRunTest runs Run with hooks against a local control-plane endpoint. It returns the
+// peers as each of the agent's connections is accepted; Run is stopped at the end of the
+// test.
+func startRunTest(t *testing.T, hooks Hooks) <-chan *peer.Peer {
+	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	caDir, secret := t.TempDir(), bytes.Repeat([]byte{7}, 32)
 	must := func(err error) {
@@ -86,9 +88,6 @@ func TestRunOldCallDoesNotOvertake(t *testing.T) {
 			conns <- peer.WrapAcceptedConn(t.Context(), conn, true, time.Second, nil, logger, nil)
 		}
 	}()
-
-	older, newer := netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("203.0.113.11")
-	hooks := &slowHooks{slow: older, entered: make(chan struct{}), release: make(chan struct{})}
 	cfg := Config{Addr: addr.String(), DataDir: t.TempDir(), Node: "n1", App: "test", Domain: "example.test", Hooks: hooks, PingInterval: time.Second}
 	token, err := c.GenerateBootstrapToken(time.Minute, "test", ".test.dp.system.example.test", time.Hour)
 	must(err)
@@ -96,28 +95,43 @@ func TestRunOldCallDoesNotOvertake(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() { ended <- Run(ctx, cfg, logger) }()
-	defer func() { cancel(); <-ended }()
+	t.Cleanup(func() { cancel(); <-ended })
+	return conns
+}
 
-	push := func(p *peer.Peer, v netip.Addr) error {
-		pctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		_, err := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), logger)).UpdateVip(pctx, &pb.DataplaneServiceUpdateVipRequest{Vip: v.String()})
-		return err
+// connected returns the peer of the agent's next connection.
+func connected(t *testing.T, conns <-chan *peer.Peer) *peer.Peer {
+	t.Helper()
+	select {
+	case p := <-conns:
+		return p
+	case <-time.After(30 * time.Second):
+		t.Error("not connected")
+		return nil
 	}
-	connected := func() *peer.Peer {
-		select {
-		case p := <-conns:
-			return p
-		case <-time.After(20 * time.Second):
-			t.Error("not connected")
-			return nil
-		}
-	}
-	first := connected()
+}
+
+// pushVIP sends an UpdateVip over p and returns the RPC's error.
+func pushVIP(t *testing.T, p *peer.Peer, v netip.Addr) error {
+	t.Helper()
+	pctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	_, err := pb.NewDataplaneServiceClient(rpc.NewTrsfStreamSource(p.Streams(), slog.New(slog.DiscardHandler))).UpdateVip(pctx, &pb.DataplaneServiceUpdateVipRequest{Vip: v.String()})
+	return err
+}
+
+// TestRunOldCallDoesNotOvertake: a call that the agent still works on when its connection
+// is lost ends before one that comes on the next connection begins.
+func TestRunOldCallDoesNotOvertake(t *testing.T) {
+	older, newer := netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("203.0.113.11")
+	hooks := &slowHooks{slow: older, entered: make(chan struct{}), release: make(chan struct{})}
+	conns := startRunTest(t, hooks)
+
+	first := connected(t, conns)
 	if first == nil {
 		return
 	}
-	go func() { _ = push(first, older) }()
+	go func() { _ = pushVIP(t, first, older) }()
 	select {
 	case <-hooks.entered:
 	case <-time.After(20 * time.Second):
@@ -126,8 +140,8 @@ func TestRunOldCallDoesNotOvertake(t *testing.T) {
 	first.Close()
 	pushed := make(chan error, 1)
 	go func() {
-		if p := connected(); p != nil {
-			pushed <- push(p, newer)
+		if p := connected(t, conns); p != nil {
+			pushed <- pushVIP(t, p, newer)
 		} else {
 			pushed <- nil
 		}
@@ -138,7 +152,9 @@ func TestRunOldCallDoesNotOvertake(t *testing.T) {
 	case <-time.After(reconnectDelay + 3*time.Second):
 	}
 	close(hooks.release)
-	must(<-pushed)
+	if err := <-pushed; err != nil {
+		t.Fatal(err)
+	}
 	for deadline := time.Now().Add(5 * time.Second); len(hooks.order()) < 2 && time.Now().Before(deadline); {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -147,23 +163,106 @@ func TestRunOldCallDoesNotOvertake(t *testing.T) {
 	}
 }
 
-// TestWaitCalls: a call that hangs does not keep the node away for good.
-func TestWaitCalls(t *testing.T) {
-	var calls sync.WaitGroup
-	if !waitCalls(t.Context(), &calls, time.Minute) {
-		t.Fatal("no call, and not ended")
+// TestRunOldCallSurvivesTwoReconnects: a call whose wait ran out at the reconnect after
+// its own connection is waited for at the reconnect after that too: a push that arrives
+// on the third connection does not overtake it.
+func TestRunOldCallSurvivesTwoReconnects(t *testing.T) {
+	older, newer2, newer3 := netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("203.0.113.11"), netip.MustParseAddr("203.0.113.12")
+	hooks := &slowHooks{slow: older, entered: make(chan struct{}), release: make(chan struct{})}
+	conns := startRunTest(t, hooks)
+
+	first := connected(t, conns)
+	if first == nil {
+		return
 	}
+	go func() { _ = pushVIP(t, first, older) }()
+	select {
+	case <-hooks.entered:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the first push did not arrive")
+	}
+	first.Close()
+	// The older call is held through the whole wait after the first connection, so the
+	// second connection is reached only when that wait ran out.
+	second := connected(t, conns)
+	if second == nil {
+		return
+	}
+	if err := pushVIP(t, second, newer2); err != nil {
+		t.Fatal(err)
+	}
+	// Release it after Run's reconnect delay for the second connection has passed but
+	// before the carried-over wait could run out (oldCallsWait). Only a wait carried
+	// over from the first connection holds the third connection until the call ends.
+	go func() { time.Sleep(8 * time.Second); close(hooks.release) }()
+	second.Close()
+	third := connected(t, conns)
+	if third == nil {
+		return
+	}
+	if err := pushVIP(t, third, newer3); err != nil {
+		t.Fatal(err)
+	}
+	got := hooks.order()
+	iOld := slices.Index(got, older)
+	if iOld < 0 || slices.Index(got, newer3) < iOld {
+		t.Fatalf("taken in the order %v: the old call must end before the push on the third connection", got)
+	}
+}
+
+// callsEnded is the channel waitCalls waits on for one connection: it closes once all the
+// calls counted in calls have ended.
+func callsEnded(calls *sync.WaitGroup) <-chan struct{} {
+	ended := make(chan struct{})
+	go func() {
+		calls.Wait()
+		close(ended)
+	}()
+	return ended
+}
+
+// TestWaitCalls: a call that hangs does not keep the node away for good, and a call left
+// running when one wait ran out is waited for in the next round too.
+func TestWaitCalls(t *testing.T) {
+	var empty sync.WaitGroup
+	if left := waitCalls(t.Context(), []<-chan struct{}{callsEnded(&empty)}, time.Minute); left != nil {
+		t.Fatalf("%d channel left, want none", len(left))
+	}
+
+	var calls sync.WaitGroup
 	calls.Add(1)
-	if waitCalls(t.Context(), &calls, 10*time.Millisecond) {
+	ch := callsEnded(&calls)
+	if left := waitCalls(t.Context(), []<-chan struct{}{ch}, 10*time.Millisecond); len(left) != 1 {
 		t.Fatal("ended with a call running")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if waitCalls(ctx, &calls, time.Minute) {
+	if left := waitCalls(ctx, []<-chan struct{}{ch}, time.Minute); len(left) != 1 {
 		t.Fatal("ended with a call running, when stopped")
 	}
 	calls.Done()
-	if !waitCalls(t.Context(), &calls, time.Minute) {
+	if left := waitCalls(t.Context(), []<-chan struct{}{ch}, time.Minute); left != nil {
 		t.Fatal("not ended")
+	}
+
+	// The second round: the channel the first round left, beside one whose calls have
+	// all ended. waitCalls must not return before the older call ends.
+	start := time.Now()
+	var older, done sync.WaitGroup
+	older.Add(1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		older.Done()
+	}()
+	left := waitCalls(t.Context(), []<-chan struct{}{callsEnded(&older)}, 10*time.Millisecond)
+	if len(left) != 1 {
+		t.Fatal("the wait ran out with no call running")
+	}
+	left = append(left, callsEnded(&done))
+	if got := waitCalls(t.Context(), left, time.Minute); got != nil {
+		t.Fatalf("%d channel left, want none", len(got))
+	}
+	if d := time.Since(start); d < 250*time.Millisecond {
+		t.Fatalf("the second wait returned after %v: it did not wait for the call left by the first", d)
 	}
 }

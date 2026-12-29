@@ -214,6 +214,12 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	safe.Go(logger, "cert-renew", func() { renewCert(ctx, ep, ap, cn, cfg.App, savePath, bh, logger) })
 
 	var backoff reconnectBackoff
+	// prevCalls: the calls Run has not seen end, of the connections lost before this one.
+	// One channel per connection, closed by that connection's goroutine once all of its
+	// calls have; waitCalls waits for the channels still open, and Run carries the rest
+	// over to the next reconnect, so a call of an older connection ends before the push
+	// of any later one (oldCallsWait).
+	var prevCalls []<-chan struct{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -274,42 +280,73 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return ctx.Err()
 		}
 		p.Close() // serve may return before: its calls are to see that the connection is over
+		ended := make(chan struct{})
+		go func() {
+			calls.Wait()
+			close(ended)
+		}()
+		prevCalls = append(prevCalls, ended)
 		wait := backoff.next(err)
 		logger.Error("dataplane: connection lost; reconnecting", "error", err, "retry_in", wait.String())
 		if !sleepOrDone(ctx, wait) {
 			return ctx.Err()
 		}
-		if !waitCalls(ctx, calls, oldCallsWait) && ctx.Err() == nil {
-			logger.Warn("dataplane: a call of the lost connection still runs; connecting all the same: it may end after a newer one",
+		if prevCalls = waitCalls(ctx, prevCalls, oldCallsWait); len(prevCalls) > 0 && ctx.Err() == nil {
+			logger.Warn("dataplane: a call of a lost connection still runs; connecting all the same: it may end after a newer one",
 				"waited", (wait + oldCallsWait).String())
 		}
 	}
 }
 
-// oldCallsWait is how long Run waits, after the reconnect delay, for the calls of a lost
-// connection to end before it connects again. A push that the control plane sends on the
-// new connection is newer than those; if one of them ended last, the node would keep the
-// older state and the control plane would believe that it has the newer one. Most calls do
+// oldCallsWait is how long Run waits, after the reconnect delay, for the calls still
+// running from the connections lost so far before it connects again. A push that the
+// control plane sends on the new connection is newer than those; if one of them ended
+// last, the node would keep the older state and the control plane would believe that it
+// has the newer one. A call that outlives one such wait is waited for again on every
+// later reconnect, so the limit is for one that hangs: each reconnect waits at most
+// oldCallsWait for what is left, so that the node can still be reached. Most calls do
 // not look at their context: they wait for a lock (checkpoint.record) or for the kernel.
-// The limit is for one that hangs, so that the node can still be reached.
 const oldCallsWait = 10 * time.Second
 
-// waitCalls waits for calls to end, at most limit; false: not all have.
-func waitCalls(ctx context.Context, calls *sync.WaitGroup, limit time.Duration) bool {
-	ended := make(chan struct{})
-	go func() {
-		calls.Wait()
-		close(ended)
-	}()
+// waitCalls waits, at most limit in all, for every channel in prev to close — each closes
+// once the calls of one lost connection have all ended. It takes them in order on one
+// timer: a channel that closes moves on to the next. It returns the channels that have not
+// closed; their calls are still running, and Run waits for them again on the next
+// reconnect. It returns nil when all of them have closed.
+func waitCalls(ctx context.Context, prev []<-chan struct{}, limit time.Duration) []<-chan struct{} {
+	if len(prev) == 0 {
+		return nil
+	}
 	t := time.NewTimer(limit)
 	defer t.Stop()
-	select {
-	case <-ended:
-		return true
-	case <-t.C:
-	case <-ctx.Done():
+	for i, ch := range prev {
+		select {
+		case <-ch: // its calls have all ended
+		case <-t.C:
+			return openCalls(prev, i)
+		case <-ctx.Done():
+			return openCalls(prev, i)
+		}
 	}
-	return false
+	return nil
+}
+
+// openCalls are the channels of prev from index from on that have not closed yet. Each
+// closes once and only waitCalls reads it, so the non-blocking read loses nothing. It
+// returns nil when all of them have closed.
+func openCalls(prev []<-chan struct{}, from int) []<-chan struct{} {
+	open := make([]<-chan struct{}, 0, len(prev)-from)
+	for _, ch := range prev[from:] {
+		select {
+		case <-ch:
+		default:
+			open = append(open, ch)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	return open
 }
 
 // serverIDFromCN derives a stable ServerID from the node's CommonName using the
