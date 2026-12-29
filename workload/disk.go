@@ -175,6 +175,7 @@ func (m *DiskMeter) Measure(ctx context.Context) (rest time.Duration) {
 	began := time.Now() // the engine's clock may be a test's
 	m.engine.diskMu.Lock()
 	prev := m.engine.disk
+	m.engine.diskAsked = false
 	m.engine.diskMu.Unlock()
 	free, err := m.free(m.engine.volumeRoot)
 	m.freeAt, m.freeKnown = free, err == nil
@@ -661,13 +662,30 @@ type diskState struct {
 	disk         *diskSample // its last pass (nil = none yet); replaced, never changed
 	// diskWatched: a desired container has DiskActionStop. diskHeadroom is the least that
 	// one of those that run can still write before it is over its limit (diskhold.go).
+	// diskAsked: a converge needs a measurement of after a declaration.
 	diskWatched  bool
 	diskHeadroom uint64
+	diskAsked    bool
 
 	// diskHolds are the containers that do not run because of their disk use, by name,
 	// kept in the file diskHoldRecord ("" = none); diskHoldsDirty: the file is behind.
-	// Guarded by mu, not diskMu.
+	// diskHoldsErr is why it could not be written ("" = it was), diskHoldsLost that it could
+	// not be read, until the end of the first converge. All below is guarded by mu, not diskMu.
 	diskHolds      map[string]*diskHold
 	diskHoldsDirty bool
 	diskHoldRecord string
+	diskHoldsErr   string
+	diskHoldsLost  bool
+	// diskDeclared and diskStops are by the container's name; diskAwaited is diskAsked as
+	// the converge that runs finds it.
+	diskDeclared map[string]diskDeclared
+	diskAwaited  bool
+	// diskRoom is what a container of an earlier declaration, which runs on because the
+	// volumes of the new one are too large, can still write itself. For one converge.
+	diskRoom map[string]uint64
+	// diskWaits are those that do not start before the next pass (StartReady).
+	diskWaits  map[string]bool
+	diskStops  map[string]*diskStop
+	diskStopWG sync.WaitGroup // the stops that run; only tests wait for them
+	stopper    Stopper
 }

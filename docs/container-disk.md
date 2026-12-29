@@ -17,26 +17,39 @@ the disk.
 ## Stopping a container that is over its limit
 
 With `--disk_limit_action stop` (the default is `report`) the node stops the container, with
-its `stop_timeout`, once it is measured to use more than `disk_limit_bytes`. It stays there,
-stopped, and none is created in its place: this frees nothing, but it writes no more.
-`container diff` says `Disk/StoppedForDisk`, what uses the disk, and how it starts again:
+its `stop_timeout`, once it is measured to use more than `disk_limit_bytes`. Only what was
+measured after the declaration counts for that; the next measurement comes early if the one
+before is over the limit. The container stays there, stopped, and none is created in its
+place: this frees nothing, but it writes no more. `container diff` says
+`Disk/StoppedForDisk`, what uses the disk, and how it starts again.
+
+**Whatever the reason was, what starts again is a new container with an empty writable
+layer. What the old one wrote there is lost.** Copy out what you need while it is stopped.
 
 | what is too large | it starts again |
 |---|---|
 | its volumes | by itself, once they are within the limit. Delete files in the volume root on the node, or from another container that mounts the volume |
-| its writable layer, with the volumes | when it is applied again, also unchanged. The new container has an empty writable layer: **what the old one wrote there is lost** |
-| not known, as not all could be measured since | when it is applied again |
+| its writable layer, with the volumes | when it is applied again, also unchanged |
+| not known: not all could be measured since, the agent does not measure (`--disk-interval 0`), or its record of what it stopped cannot be read | when it is applied again |
 
 A higher limit, or `report`, is an apply too. A new value of a `workload_secret` that the
-container gets makes a new container as well, with an empty writable layer. A container with
-`restart: never` that was stopped is not started again; delete it and declare it anew.
+container gets makes a new container as well. A container with `restart: never` that was
+stopped is not started again; delete it and declare it anew.
 
 It also holds for a container that does not run yet: none is created while its volumes alone
-are over the limit. And for one that is to be replaced by a changed declaration: if the new
-one cannot be created at once, as its image has to be pulled, the old one is stopped
-meanwhile if it is over the new limit. For an update with an `update_deadline`, being stopped
-before it is healthy, or not started for that long, can count as a failed update, and the
-node goes back to the last healthy declaration.
+are over the limit. If they were so before the declaration, it waits for the next measurement,
+which comes early. And for one that is to be replaced by a changed declaration:
+
+- If the new one cannot be created at once, as its image has to be pulled, the old one is
+  stopped meanwhile if it is over the new limit with its writable layer and those of the
+  declared volumes that it can write to.
+- If the volumes of the new one are over the limit, but not because of what the old one can
+  write to, the old one runs on and is replaced once they are within it. `container diff`
+  has a `Disk/QuotaExceeded` line that says so.
+
+For an update with an `update_deadline`, being stopped before it is healthy, or not started
+for that long, can count as a failed update, and the node goes back to the last healthy
+declaration.
 
 Know before you use it:
 
@@ -48,7 +61,14 @@ Know before you use it:
   stopped, whichever wrote the most.
 - An agent that does not know `disk_limit_action` only reports. `container diff` then has
   `Disk/DiskUseUnknown: disk_limit_action stop is not in force`. With `--disk-interval 0`
-  nothing is stopped either.
+  nothing is stopped either, but what was stopped before stays so.
+- **Going back to a version that does not know `disk_limit_action`**, of the agent or of the
+  control plane, starts every stopped container again, with an empty writable layer. Copy
+  out what you need first.
+- The agent keeps what it stopped in `disk_holds.workload.json` in its data directory, with
+  a file beside it that keeps room to write it (16 KiB each, some 80 containers) when the
+  disk is full. If it cannot be written all the same (on btrfs, say), the container is stopped all the same, and `container diff` says
+  that an agent that starts before the record is written starts the container again.
 
 ## What counts
 
@@ -77,8 +97,8 @@ two measurements in a row that fail leave the one before them in place, unless t
 
 A declared volume that is not on the node, or is not a plain directory, is `unknown`, not 0.
 
-A change of the limit is compared with the last measurement at once. It does not touch a
-container that is within it.
+A change of the limit is compared with the last measurement at once in `container diff`. It
+does not touch a container that is within it.
 
 When the root filesystem of a node is nearly full, the alert `disk_low` names the three
 largest volumes and writable layers there, from 100 MiB on, also of containers without a
@@ -115,7 +135,8 @@ While a container is declared with `disk_limit_action: stop`, the agent also loo
 free space of the volumes' filesystem every 5 seconds. Once that has lost as much as such a
 container can still write (at least 64 MiB), the next measurement begins early, but not
 before the agent has rested for as long as the last one took. A writable layer on another
-filesystem does not have this.
+filesystem does not have this. The next measurement also begins early, with the same
+rest, if a container is over a limit that was declared after the last one.
 
 An agent that does not run as root cannot look into directories that a container's user
 closed to others (mode 0700, as container storage and databases have). Such a volume is

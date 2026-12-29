@@ -636,7 +636,7 @@ func NewEngine(rt Runtime, logger *slog.Logger, opts ...Option) *Engine {
 		pulls: map[pullKey]*pullState{}, now: time.Now, volumeRoot: DefaultVolumeRoot,
 		identityKeys: map[string]ed25519.PrivateKey{}, volumeUses: map[string]volumeUse{}, removals: map[string]string{}, volumePermits: map[string]volumePermit{},
 		startFailed: map[string]string{}, problems: map[string]map[string]*problem{}, sweepWarned: map[string]bool{},
-		diskState: diskState{diskHolds: map[string]*diskHold{}},
+		diskState: diskState{diskHolds: map[string]*diskHold{}, diskDeclared: map[string]diskDeclared{}, diskStops: map[string]*diskStop{}, diskRoom: map[string]uint64{}, diskWaits: map[string]bool{}, stopper: rt},
 		procRoot:  defaultProcRoot, cgroupRoot: defaultCgroupRoot, sysRoot: defaultSysRoot,
 	}
 	e.pullCtx, e.pullCancel = context.WithCancel(context.Background())
@@ -1095,7 +1095,7 @@ func (e *Engine) StartReady(ctx context.Context) error {
 		// By its sandbox, not only its spec: a container kept until its
 		// replacement can be created may have the other network mode.
 		p := pods[name]
-		if held && e.diskHolds[name].holds(c) {
+		if held && (e.diskHolds[name].holds(c) || e.diskWaits[name]) {
 			e.clearProblem(name, AreaPodNetwork)
 			continue
 		}

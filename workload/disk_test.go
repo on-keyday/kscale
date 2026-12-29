@@ -21,7 +21,7 @@ type diskBed struct {
 	f     *usageFake
 	e     *Engine
 	m     *DiskMeter
-	clock time.Time
+	clock time.Time // a pull's goroutine reads it too: written after e.pullWG.Wait
 }
 
 func newDiskBed(t *testing.T) *diskBed {
@@ -30,9 +30,54 @@ func newDiskBed(t *testing.T) *diskBed {
 	b.f.images["web:1"] = true
 	b.e = NewEngine(b.f, nil, WithVolumeRoot(filepath.Join(t.TempDir(), "volumes")))
 	b.e.now = func() time.Time { return b.clock }
+	b.e.stopper = unlockedStop{b.e, b.f}
 	t.Cleanup(b.e.Close)
 	b.m = NewDiskMeter(b.e, b.f, time.Minute, nil)
 	return b
+}
+
+// unlockedStop stops while nothing else uses the fake. It waits forever if the engine's lock
+// is held until it is done.
+type unlockedStop struct {
+	e *Engine
+	f *usageFake
+}
+
+func (u unlockedStop) StopContainer(ctx context.Context, r *criapi.StopContainerRequest) (*criapi.StopContainerResponse, error) {
+	u.e.mu.Lock()
+	defer u.e.mu.Unlock()
+	return u.f.StopContainer(ctx, r)
+}
+
+// nextAgent replaces the engine and the meter; the runtime keeps what it has.
+func (b *diskBed) nextAgent(opts ...Option) {
+	next := NewEngine(b.f, nil, append([]Option{WithVolumeRoot(b.e.volumeRoot)}, opts...)...)
+	b.t.Cleanup(next.Close)
+	next.now = func() time.Time { return b.clock }
+	next.stopper = unlockedStop{next, b.f}
+	b.e, b.m = next, NewDiskMeter(next, b.f, time.Minute, nil)
+}
+
+// converge converges, and again after each stop that it began.
+func (b *diskBed) converge() error {
+	b.t.Helper()
+	select {
+	case <-b.e.Wake(): // of a pass
+	default:
+	}
+	for n := 0; ; n++ {
+		if n == 20 {
+			b.t.Fatal("each converge wakes the next")
+		}
+		err := b.e.Converge(context.Background())
+		b.e.pullWG.Wait()
+		b.e.diskStopWG.Wait()
+		select {
+		case <-b.e.Wake():
+		default:
+			return err
+		}
+	}
 }
 
 func (b *diskBed) apply(limit uint64, volumes ...string) {
@@ -62,6 +107,7 @@ func (b *diskBed) write(volume, file string, bytes int) {
 // measure makes a pass a second later and returns web's status.
 func (b *diskBed) measure() Status {
 	b.t.Helper()
+	b.e.pullWG.Wait()
 	b.clock = b.clock.Add(time.Second)
 	b.m.Measure(context.Background())
 	return b.status()

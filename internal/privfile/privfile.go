@@ -4,11 +4,14 @@
 package privfile
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // tempPattern is the os.CreateTemp pattern of path's temp files, also a glob.
@@ -46,6 +49,66 @@ func WriteDurable(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+func sparePath(path string) string {
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".spare")
+}
+
+// KeepSpare sees to it that a file of size bytes is beside path, for WriteSpare: disk that
+// path has to itself while there is some left.
+func KeepSpare(path string, size int) error {
+	spare := sparePath(path)
+	if fi, err := os.Lstat(spare); err == nil && fi.Mode().IsRegular() && fi.Size() >= int64(size) {
+		return nil
+	}
+	RemoveTemps(spare)
+	fill := make([]byte, size)
+	_, _ = rand.Read(fill) // a filesystem that compresses would keep nothing for zeros
+	return WriteDurable(spare, fill, 0o600)
+}
+
+// WriteSpare is WriteDurable for a full disk: it writes data over the file that KeepSpare
+// left and swaps that with path, which takes no new blocks unless the filesystem copies on
+// write (btrfs). What path was is the spare file from then on, so with data of always the
+// same size this works any number of times. Without a file at path, or a filesystem that can
+// swap two, the spare file is used up.
+func WriteSpare(path string, data []byte, perm os.FileMode) error {
+	spare := sparePath(path)
+	f, err := os.OpenFile(spare, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if fi.Size() < int64(len(data)) {
+		return fmt.Errorf("%s: %d bytes, too small for %d", spare, fi.Size(), len(data))
+	}
+	if err := f.Chmod(perm); err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if err := f.Truncate(int64(len(data))); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if unix.Renameat2(unix.AT_FDCWD, spare, unix.AT_FDCWD, path, unix.RENAME_EXCHANGE) != nil {
+		if err := os.Rename(spare, path); err != nil {
+			return err
+		}
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
 		_ = d.Sync()
 		d.Close()
 	}

@@ -232,6 +232,17 @@ func (a *Alerter) noticeText(lines []string, must int, llm string) string {
 	if tail != "" {
 		room-- // the newline before it
 	}
+	total := -1
+	for _, l := range lines {
+		total += len(l) + 1
+	}
+	if total > room {
+		// Longer lines than others may have (maxDiskLowText) must not fold those away.
+		lines = slices.Clone(lines)
+		for i := must; i < len(lines); i++ {
+			lines[i] = cutWords(lines[i], len("worse: ")+maxAlertText)
+		}
+	}
 	var kept []string
 	used := 0
 	for i, l := range lines {

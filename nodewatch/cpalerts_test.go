@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/on-keyday/kscale/alert"
 )
@@ -232,6 +233,28 @@ func TestLongAlertIsCutBetweenWords(t *testing.T) {
 	text := got[0].Text
 	if len(text) > maxAlertText || !strings.HasSuffix(text, "203.0.113.77 …") {
 		t.Fatalf("%d bytes: %q", len(text), text)
+	}
+}
+
+// What uses the disk is at the end of a disk_low: long names stay in the notice while it has
+// room, and do not fold other findings away when it has none.
+func TestDiskLowNamesWhatUsesTheDisk(t *testing.T) {
+	name := strings.Repeat("n", 62)
+	msg := "disk /: 4.0 GiB of 100.0 GiB available (4.0%); largest: deleted volume " + name + "1 1000.0 GiB, deleted volume " + name + "2 1000.0 GiB, deleted volume " + name + "3 1000.0 GiB"
+	got := alertFindings(t, `{"kind":"disk_low","severity":"critical","node":"node1.workload.dp.system.kscale.local","message":"`+msg+`","age":"1s"}`, nil)
+	if !strings.HasSuffix(got[0].Text, name+"3 1000.0 GiB") {
+		t.Fatalf("%q", got[0].Text)
+	}
+	now := time.Now()
+	if n := NewAlerter().Plan(now, got); !strings.Contains(n[0].Text, name+"3 1000.0 GiB") {
+		t.Errorf("%q", n[0].Text)
+	}
+	for _, k := range []string{"a", "b", "c"} {
+		got = append(got, Finding{Key: k, Text: k + strings.Repeat(" word", 34)})
+	}
+	n := NewAlerter().Plan(now, got)
+	if text := n[0].Text; len(text) > MaxNoticeBytes || strings.Contains(text, "more") || !strings.Contains(text, "disk_low on node1") || !strings.Contains(text, "+ c word") {
+		t.Errorf("%d bytes: %q", len(text), text)
 	}
 }
 

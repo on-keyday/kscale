@@ -164,7 +164,7 @@ func main() {
 		logger.Error("workloadagent: data dir", "error", err)
 		os.Exit(1)
 	}
-	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithVolumeRoot(*volumeRoot), workload.WithVolumeRecord(filepath.Join(*dataDir, volumesFile)), workload.WithDiskHoldRecord(filepath.Join(*dataDir, diskHoldsFile)), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
+	engineOpts := []workload.Option{workload.WithHostsRoot(hostsRoot), workload.WithPuller(pullClient), workload.WithStopper(cri.NewClient(*criSocket, logger)), workload.WithVolumeRoot(*volumeRoot), workload.WithVolumeRecord(filepath.Join(*dataDir, volumesFile)), workload.WithDiskHoldRecord(filepath.Join(*dataDir, diskHoldsFile)), workload.WithSecretRoot(*secretRoot), workload.WithCgroupParent(*cgroupParent),
 		workload.WithLogs(*logRoot, *logMaxSize, *logMaxFiles)}
 	if *restoreAfter > 0 {
 		engineOpts = append(engineOpts, workload.WithRecord(recordPath), workload.WithRolloutRecord(rolloutPath))

@@ -76,6 +76,11 @@ var reconcileFindings = map[string]string{
 // maxAlertText bounds an alert's line: a notice leaves out a line that does not fit.
 const maxAlertText = 180
 
+// maxDiskLowText is maxAlertText for a disk_low, which names what uses the disk at its end:
+// three names of up to 63 bytes fit. In a notice without room for it, it is cut like the
+// others (noticeText).
+const maxDiskLowText = 450
+
 // addAlerts adds the control plane's alerts to what the rules found. A kind this binary
 // does not know is a finding too. An event that a rule has found already is not added a
 // second time; for a reconcile_error, the rule's finding gets the reason.
@@ -87,7 +92,11 @@ func addAlerts(out []Finding, alerts []cpAlert) []Finding {
 	}
 	for _, a := range alerts {
 		msg := strings.Join(strings.Fields(a.Message), " ") // one line
-		f := Finding{Key: "alert:" + a.Kind + ":" + a.Node, Text: cutWords(a.Kind+" on "+a.Node+": "+msg, maxAlertText)}
+		limit := maxAlertText
+		if a.Kind == alertDiskLow {
+			limit = maxDiskLowText
+		}
+		f := Finding{Key: "alert:" + a.Kind + ":" + a.Node, Text: cutWords(a.Kind+" on "+a.Node+": "+msg, limit)}
 		if a.Severity == alertCritical {
 			f.Level = 1
 		} else if age, err := time.ParseDuration(a.Age); err == nil && age < alertSettle[a.Kind] {

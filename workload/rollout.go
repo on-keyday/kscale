@@ -196,7 +196,9 @@ func (e *Engine) rolloutStep(ctx context.Context, seen time.Time, desired Spec, 
 	}
 	good := r.good != nil && r.goodHash == hash
 	unfiltered := good && r.good.Unfiltered
-	if running && desired.Restart == "always" && seen.Sub(r.runSince) >= healthyAfter {
+	// Not while it is stopped for its disk use, which can take longer than that.
+	stopping := running && e.stoppingForDisk(name, ctr)
+	if running && !stopping && desired.Restart == "always" && seen.Sub(r.runSince) >= healthyAfter {
 		unfiltered = ranUnfiltered(desired, ctr) // may change: recreated since, and healthy under the filter as well
 		if !good {
 			if r.attempt != (attemptID{}) {
@@ -267,7 +269,7 @@ func (e *Engine) rolloutStep(ctx context.Context, seen time.Time, desired Spec, 
 		}
 		if !r.failed && !r.deadline.IsZero() {
 			e.wakeAt(r.deadline)
-			if running {
+			if running && !stopping { // else that may be over, and each converge would bring the next
 				e.wakeAt(r.runSince.Add(healthyAfter))
 			}
 		}
