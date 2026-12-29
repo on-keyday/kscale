@@ -1,8 +1,10 @@
 package container
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -68,7 +70,7 @@ func (s *Service) Apply(ctx context.Context, req *pbaccess.ResourceContainerActi
 	if err := s.peerPortConflict(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
-	if err := s.checkPeerGroups(req); err != nil {
+	if err := s.checkPeerCallers(req); err != nil {
 		return nil, fmt.Errorf("container %q: %w", req.Name, err)
 	}
 	if err := checkNode(req.Node); err != nil {
@@ -194,26 +196,30 @@ func (s *Service) peerPortConflict(req *pbaccess.ResourceContainerActionApplyArg
 	return nil
 }
 
-// checkPeerGroups refuses a declaration that, through the peer groups, would take away
-// what the peer_ports of other containers give now: groupPortConflict, callersFit. Like
+// checkPeerCallers refuses a declaration that, by who may call whom, would take away
+// what the peer_ports of other containers give now: callersFit, newPortConflict. Like
 // peerPortConflict these are up-front errors: two concurrent applies can both pass them.
 // Not checked is whether all pairs of a node fit its datapath (docs/peer-groups.md, Limits).
-func (s *Service) checkPeerGroups(req *pbaccess.ResourceContainerActionApplyArgsDTO) error {
+func (s *Service) checkPeerCallers(req *pbaccess.ResourceContainerActionApplyArgsDTO) error {
 	if req.Network != workload.NetworkPod {
 		return nil
 	}
 	desired := []*pbaccess.ResourceContainerActionGetResponseDTO{{
 		Name: req.Name, Node: req.Node, Network: req.Network, PeerPorts: req.PeerPorts, PeerGroups: req.PeerGroups}}
+	var before []*pbaccess.ResourceContainerActionGetResponseDTO
 	for _, c := range s.Desired() {
-		if c.Name != req.Name && c.Network == workload.NetworkPod {
+		if c.Network != workload.NetworkPod {
+			continue
+		}
+		before = append(before, c)
+		if c.Name != req.Name {
 			desired = append(desired, c)
 		}
 	}
-	members := reconcile.PeerGroupMembers(desired)
-	if err := callersFit(req, desired, members); err != nil {
+	if err := callersFit(req, desired, reconcile.PeerGroupMembers(desired)); err != nil {
 		return err
 	}
-	return groupPortConflict(req.Name, desired, members)
+	return newPortConflict(before, desired)
 }
 
 // callersFit refuses more callers of one container than MaxPeerCallers: of the one that
@@ -246,15 +252,41 @@ func callersFit(req *pbaccess.ResourceContainerActionApplyArgsDTO, desired []*pb
 	return nil
 }
 
-// groupPortConflict refuses that a group brings a second owner of a (proto, port) to a
-// node. All pods of a node dial one address, so a port there has one owner: a container
-// of the node, or one of another node that lets a container of this node in. With two,
-// the datapath gives it to neither, and a container that joins a group would cut the
-// callers of one it has nothing to do with. Only conflicts that the container name has a
-// part in, and that come from a group: what is declared by name was accepted before.
+// newPortConflict refuses a second owner of a (proto, port) on a node that the
+// declarations before did not have there. All pods of a node dial one address, so a port
+// there has one owner: a container of the node, or one of another node that lets a
+// container of this node in. With two, the datapath gives it to neither, and the apply
+// would cut the callers of a container it has nothing to do with. A conflict that is
+// there already is let pass: its containers can still be changed, and it takes one of
+// them to end it.
+func newPortConflict(before, desired []*pbaccess.ResourceContainerActionGetResponseDTO) error {
+	had := portConflicts(before)
+	conflicts := portConflicts(desired)
+	for _, k := range slices.SortedFunc(maps.Keys(conflicts), portConflict.compare) {
+		if _, ok := had[k]; ok {
+			continue
+		}
+		return fmt.Errorf("peer port %s:%s would have two owners on node %q once peer ports work between the nodes, and nobody there could reach either: %s", k.proto, k.port, k.node, conflicts[k])
+	}
+	return nil
+}
+
+// portConflict is a (proto, port) with two owners on a node, a and b in the order of
+// their names: wherever the two run, it is the same conflict.
+type portConflict struct{ node, proto, port, a, b string }
+
+func (c portConflict) compare(d portConflict) int {
+	return cmp.Or(cmp.Compare(c.node, d.node), cmp.Compare(c.proto, d.proto), cmp.Compare(c.port, d.port),
+		cmp.Compare(c.a, d.a), cmp.Compare(c.b, d.b))
+}
+
+// portConflicts finds the ports with two owners on a node, one of them at least on
+// another node (peerPortConflict is about two on the same), and says for each how that
+// one comes to have the port there.
 // It takes any two nodes as connected: a pod_subnet applied later connects them, and
 // nothing would refuse the conflict then.
-func groupPortConflict(name string, desired []*pbaccess.ResourceContainerActionGetResponseDTO, members map[string][]string) error {
+func portConflicts(desired []*pbaccess.ResourceContainerActionGetResponseDTO) map[portConflict]string {
+	members := reconcile.PeerGroupMembers(desired)
 	oneNode := map[string]string{} // containers on a single node, the ones peer ports connect across nodes
 	for _, c := range desired {
 		if !strings.HasSuffix(c.Node, "*") {
@@ -262,8 +294,7 @@ func groupPortConflict(name string, desired []*pbaccess.ResourceContainerActionG
 		}
 	}
 	type nodePort struct{ node, proto, port string }
-	type claim struct{ owner, caller, group string } // caller "": the owner is on the node itself
-	claims := map[nodePort][]claim{}
+	callers := map[nodePort]map[string]string{} // owners on other nodes, and whom each lets in
 	type ownPort struct{ owner, selector, proto, port string }
 	var own []ownPort
 	for _, c := range desired {
@@ -278,39 +309,41 @@ func groupPortConflict(name string, desired []*pbaccess.ResourceContainerActionG
 			if !ok {
 				continue
 			}
-			g, isGroup := p.Group()
-			callers := []string{p.From}
-			if isGroup {
-				callers = members[g]
+			from, through := []string{p.From}, ""
+			if g, ok := p.Group(); ok {
+				from, through = members[g], fmt.Sprintf(" through the group %q", g)
 			}
-			for _, caller := range callers {
+			for _, caller := range from {
 				if at, ok := oneNode[caller]; ok && at != node {
 					k := nodePort{at, p.Proto, port}
-					claims[k] = append(claims[k], claim{c.Name, caller, g})
+					if callers[k] == nil {
+						callers[k] = map[string]string{}
+					}
+					callers[k][c.Name] = fmt.Sprintf("%q in%s", caller, through)
 				}
 			}
 		}
 	}
-	for k, remote := range claims {
-		all := slices.Clone(remote)
-		for _, o := range own {
-			if o.proto == k.proto && o.port == k.port && nodesMayOverlap(o.selector, k.node) {
-				all = append(all, claim{owner: o.owner})
-			}
+	out := map[portConflict]string{}
+	for k, remote := range callers {
+		add := func(owner, other string) {
+			out[portConflict{k.node, k.proto, k.port, min(owner, other), max(owner, other)}] =
+				fmt.Sprintf("container %q lets %s, and container %q has the port there too", owner, remote[owner], other)
 		}
-		for _, a := range remote {
-			if a.group == "" {
-				continue
+		for owner := range remote {
+			for other := range remote {
+				if owner < other {
+					add(owner, other)
+				}
 			}
-			for _, b := range all {
-				if a.owner != b.owner && slices.Contains([]string{a.owner, a.caller, b.owner, b.caller}, name) {
-					return fmt.Errorf("peer port %s:%s would have two owners on node %q once peer ports work between the nodes, and nobody there could reach either: container %q lets %q in through the group %q, and container %q has the port there too",
-						k.proto, k.port, k.node, a.owner, a.caller, a.group, b.owner)
+			for _, o := range own {
+				if o.proto == k.proto && o.port == k.port && o.owner != owner && remote[o.owner] == "" && nodesMayOverlap(o.selector, k.node) {
+					add(owner, o.owner)
 				}
 			}
 		}
 	}
-	return nil
+	return out
 }
 
 // nodesMayOverlap reports whether two node selectors can pick the same

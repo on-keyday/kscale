@@ -226,7 +226,7 @@ enum counter {
   C_IN_STEERED,     // decapped + redirected into a pod
   C_IN_NOT_LB_SRC,  // IPIP whose outer source is not a known l4lb (left alone)
   C_IN_NO_PORT,     // IPIP to VIP from an l4lb but no pod owns the port (left alone)
-  C_IN_ERR,         // a helper failed mid-rewrite (dropped)
+  C_IN_ERR,         // a helper failed, mid-rewrite or (pull_headers) before it (dropped)
   C_OUT_SNAT,       // reply SNATed + redirected out
   C_OUT_ERR,
   C_OUT_LOCAL,      // local_ports reply passed to the node's relay
@@ -1273,6 +1273,26 @@ static __always_inline struct l4_ports *l4_header(void *l4, void *data_end, __u8
 
 static __always_inline int plain_ipv4(struct iphdr *ip) {
   return ip->version == 4 && ip->ihl == 5 && (ip->frag_off & bpf_htons(IP_MF | IP_OFFSET)) == 0;
+}
+
+// linear says whether the first n bytes, a constant, are in place (readable up to
+// data_end). A variable n is refused by the verifier without CAP_PERFMON.
+#define linear(skb, n) ((void *)(long)(skb)->data + (n) <= (void *)(long)(skb)->data_end)
+
+// pull_headers makes the headers up to TCP's behind the last IPv4 header, which ends at
+// ip_end (a constant), readable in place, or those a shorter packet has room for. A
+// driver may leave any part of them in page fragments, behind data_end, where a check
+// against data_end takes the packet for a short one. Every packet pointer read before
+// is invalid afterwards. A packet that has them in place, the usual case, is left alone:
+// the helper would copy a cloned one (a capture on the node). Returns 0, or negative
+// when they could not be pulled (no memory).
+static __always_inline long pull_headers(struct __sk_buff *skb, const __u32 ip_end) {
+  const __u32 tcp = ip_end + sizeof(struct tcphdr), udp = ip_end + sizeof(struct udphdr);
+  __u32 len = skb->len;
+  if (linear(skb, tcp)) return 0;
+  if (len < tcp && linear(skb, udp)) return 0;  // no room for TCP
+  if (len < udp && linear(skb, ip_end)) return 0;
+  return bpf_skb_pull_data(skb, len < tcp ? len : tcp);
 }
 
 // opaque64 makes the compiler forget what it knows of x's value.
@@ -2532,10 +2552,10 @@ static __always_inline int ipip_decap(struct __sk_buff *skb) {
 // mapping alive). Only this error, only about TCP: the l4lb sends no other.
 // Anything else is left to the kernel's decap (TC_ACT_OK): the port may be of a
 // listener on the node, and without one the kernel ignores the error.
-// Not inlined, like the other three paths of the ingress (ingress_snat_reply,
-// ingress_snat_icmp, xpeer_ingress): each then has a stack frame of its own. In
-// one frame they would leave no room for dns_learn's callbacks (a program and
-// what it calls share 512 bytes).
+// Not inlined, like the other paths of the ingress (ingress_snat_reply,
+// ingress_snat_icmp, ingress_vip, xpeer_ingress): each then has a stack frame of
+// its own. In one frame they would leave no room for dns_learn's callbacks (a
+// program and what it calls share 512 bytes).
 static __noinline int ingress_vip_icmp(struct __sk_buff *skb, __u32 vip, __u64 ip_end) {
   __u32 icmp_off = ICMP_OFF + sizeof(struct iphdr);  // behind the outer header too
   struct icmp_head icmp;
@@ -2948,9 +2968,8 @@ deny:
 }
 
 // ipip_to_pod_drop drops an IPIP packet netdp_ingress cannot read in place
-// (the inner header at inner_off, not in the linear data, or behind outer
-// options) when its inner destination is a pod of this node; anything else is
-// left to the kernel.
+// (the inner header at inner_off, cut short or behind outer options) when its
+// inner destination is a pod of this node; anything else is left to the kernel.
 static __always_inline int ipip_to_pod_drop(struct __sk_buff *skb, __u64 inner_off) {
   __u32 dst;
   if (bpf_skb_load_bytes(skb, inner_off + __builtin_offsetof(struct iphdr, daddr), &dst, sizeof(dst)))
@@ -3493,7 +3512,59 @@ static __noinline int ingress6(struct __sk_buff *skb) {
   return nexthdr == IPPROTO_ICMPV6 ? ingress_snat6_icmp(skb, &snat) : ingress_snat6_reply(skb, &snat);
 }
 
+// ingress_vip steers a client's TCP/UDP packet to the VIP, from an l4lb front in IPIP,
+// into the pod that has the port. inner is the packet inside, option-less and whole.
+// Not inlined, for the stack (see ingress_vip_icmp): what netdp_ingress itself uses
+// is missing on its longest path, to dns_learn's callbacks.
+static __noinline int ingress_vip(struct __sk_buff *skb, __u32 vip, struct iphdr *inner, void *data_end) {
+  __u8 proto = inner->protocol;
+  struct l4_csum l4c;
+  struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
+  if (!l4) return TC_ACT_OK;
+
+  struct port_key key = {.proto = proto, .port = l4->dest};
+  struct pod_dest *dst = bpf_map_lookup_elem(&netdp_ports_in, &key);
+  if (!dst) {
+    count(C_IN_NO_PORT);
+    return TC_ACT_OK;
+  }
+  __u32 pod_ip = dst->pod_ip;
+  __u32 ifindex = dst->ifindex;
+  struct flow_key fk = {
+      .client_ip = inner->saddr, .pod_ip = pod_ip, .client_port = l4->source, .port = l4->dest, .proto = proto};
+  // Read the flags now: the decap below invalidates the packet pointers. The
+  // TCP header is checked again here, as in the egress (speculative paths).
+  int pure_syn = 0;
+  if (proto == IPPROTO_TCP) {
+    struct tcphdr *th = (struct tcphdr *)l4;
+    if ((void *)(th + 1) > data_end) return TC_ACT_OK;
+    pure_syn = th->syn && !th->ack;
+  }
+  __u8 macs[2 * ETH_ALEN];
+  __builtin_memcpy(macs, dst->pod_mac, ETH_ALEN);
+  __builtin_memcpy(macs + ETH_ALEN, dst->host_mac, ETH_ALEN);
+
+  // Strip the outer IPv4 header (the Ethernet header stays in front).
+  if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV4)) goto err;
+  // DNAT VIP -> pod IP, fixing the IPv4 and the L4 (pseudo-header) checksums.
+  if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, vip, pod_ip, sizeof(pod_ip))) goto err;
+  if (bpf_l4_csum_replace(skb, l4c.off, vip, pod_ip, l4c.flags)) goto err;
+  if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
+  if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
+
+  record_flow(&netdp_flows, &netdp_flows_syn, &fk, pure_syn);
+
+  count(C_IN_STEERED);
+  return bpf_redirect_peer(ifindex, 0);
+err:
+  return DROP(C_IN_ERR);
+}
+
 static __always_inline int ingress(struct __sk_buff *skb) {
+  // The headers are read in place; the longest are IPIP's: Ethernet, two IPv4, TCP.
+  // Without them nothing here can tell whose the packet is, so it does not go on to
+  // the kernel, which would decap IPIP to a pod unchecked.
+  if (pull_headers(skb, L4_OFF + sizeof(struct iphdr))) return DROP(C_IN_ERR);
   void *data = (void *)(long)skb->data;
   void *data_end = (void *)(long)skb->data_end;
 
@@ -3538,49 +3609,8 @@ static __always_inline int ingress(struct __sk_buff *skb) {
     return TC_ACT_OK;
   }
   if (!plain_ipv4(inner)) return TC_ACT_OK;
-  __u8 proto = inner->protocol;
-  if (proto == IPPROTO_ICMP) return ingress_vip_icmp(skb, cfg->vip, L4_OFF + bpf_ntohs(inner->tot_len));
-  struct l4_csum l4c;
-  struct l4_ports *l4 = l4_header(inner + 1, data_end, proto, &l4c);
-  if (!l4) return TC_ACT_OK;
-
-  struct port_key key = {.proto = proto, .port = l4->dest};
-  struct pod_dest *dst = bpf_map_lookup_elem(&netdp_ports_in, &key);
-  if (!dst) {
-    count(C_IN_NO_PORT);
-    return TC_ACT_OK;
-  }
-  __u32 vip = cfg->vip;
-  __u32 pod_ip = dst->pod_ip;
-  __u32 ifindex = dst->ifindex;
-  struct flow_key fk = {
-      .client_ip = inner->saddr, .pod_ip = pod_ip, .client_port = l4->source, .port = l4->dest, .proto = proto};
-  // Read the flags now: the decap below invalidates the packet pointers. The
-  // TCP header is checked again here, as in the egress (speculative paths).
-  int pure_syn = 0;
-  if (proto == IPPROTO_TCP) {
-    struct tcphdr *th = (struct tcphdr *)l4;
-    if ((void *)(th + 1) > data_end) return TC_ACT_OK;
-    pure_syn = th->syn && !th->ack;
-  }
-  __u8 macs[2 * ETH_ALEN];
-  __builtin_memcpy(macs, dst->pod_mac, ETH_ALEN);
-  __builtin_memcpy(macs + ETH_ALEN, dst->host_mac, ETH_ALEN);
-
-  // Strip the outer IPv4 header (the Ethernet header stays in front).
-  if (bpf_skb_adjust_room(skb, -(int)sizeof(struct iphdr), BPF_ADJ_ROOM_MAC, BPF_F_ADJ_ROOM_DECAP_L3_IPV4)) goto err;
-  // DNAT VIP -> pod IP, fixing the IPv4 and the L4 (pseudo-header) checksums.
-  if (bpf_l3_csum_replace(skb, IP_OFF_CSUM, vip, pod_ip, sizeof(pod_ip))) goto err;
-  if (bpf_l4_csum_replace(skb, l4c.off, vip, pod_ip, l4c.flags)) goto err;
-  if (bpf_skb_store_bytes(skb, IP_OFF_DADDR, &pod_ip, sizeof(pod_ip), 0)) goto err;
-  if (bpf_skb_store_bytes(skb, ETH_OFF_DST, macs, sizeof(macs), 0)) goto err;
-
-  record_flow(&netdp_flows, &netdp_flows_syn, &fk, pure_syn);
-
-  count(C_IN_STEERED);
-  return bpf_redirect_peer(ifindex, 0);
-err:
-  return DROP(C_IN_ERR);
+  if (inner->protocol == IPPROTO_ICMP) return ingress_vip_icmp(skb, cfg->vip, L4_OFF + bpf_ntohs(inner->tot_len));
+  return ingress_vip(skb, cfg->vip, inner, data_end);
 }
 
 SEC("tc")
@@ -3594,11 +3624,8 @@ int netdp_ingress(struct __sk_buff *skb) {
 // another node's key reaches the node's own stack.
 static __always_inline int wg_ingress(struct __sk_buff *skb) {
   if (skb->protocol != bpf_htons(ETH_P_IP)) goto deny;
-  // The headers are read in place, the longest being IPv4 + TCP. A packet
-  // shorter than that is pulled whole: l4_header then decides.
-  __u32 hdrs = sizeof(struct iphdr) + sizeof(struct tcphdr);
-  if ((void *)(long)skb->data + hdrs > (void *)(long)skb->data_end && bpf_skb_pull_data(skb, hdrs))
-    bpf_skb_pull_data(skb, 0);
+  // Read in place, as in ingress; no Ethernet header here.
+  if (pull_headers(skb, sizeof(struct iphdr))) return DROP(C_IN_ERR);
   struct iphdr *ip = (void *)(long)skb->data;
   void *data_end = (void *)(long)skb->data_end;
   if ((void *)(ip + 1) > data_end) goto deny;

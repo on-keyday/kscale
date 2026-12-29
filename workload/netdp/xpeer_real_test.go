@@ -341,26 +341,31 @@ func TestXPeerRealFullSize(t *testing.T) {
 }
 
 // offloadOff turns TCP segmentation offload and GSO off on the device name of
-// the thread's netns (ETHTOOL_STSO, ETHTOOL_SGSO), so the stack hands it one
-// segment at a time.
+// the thread's netns, so the stack hands it one segment at a time.
 func offloadOff(t *testing.T, name string) {
+	t.Helper()
+	ethtoolSet(t, name, 0x1f, 0) // ETHTOOL_STSO
+	ethtoolSet(t, name, 0x24, 0) // ETHTOOL_SGSO
+}
+
+// ethtoolSet does an ethtool command that takes one value on the device name of
+// the thread's netns.
+func ethtoolSet(t *testing.T, name string, cmd, data uint32) {
 	t.Helper()
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unix.Close(fd)
-	for _, cmd := range []uint32{0x1f, 0x24} { // ETHTOOL_STSO, ETHTOOL_SGSO
-		v := struct{ cmd, data uint32 }{cmd, 0}
-		var ifr struct {
-			name [unix.IFNAMSIZ]byte
-			data unsafe.Pointer
-			_    [16]byte
-		}
-		copy(ifr.name[:], name)
-		ifr.data = unsafe.Pointer(&v)
-		if _, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); e != 0 {
-			t.Fatalf("ethtool %#x on %s: %v", cmd, name, e)
-		}
+	v := struct{ cmd, data uint32 }{cmd, data}
+	var ifr struct {
+		name [unix.IFNAMSIZ]byte
+		data unsafe.Pointer
+		_    [16]byte
+	}
+	copy(ifr.name[:], name)
+	ifr.data = unsafe.Pointer(&v)
+	if _, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); e != 0 {
+		t.Fatalf("ethtool %#x on %s: %v", cmd, name, e)
 	}
 }

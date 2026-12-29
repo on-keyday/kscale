@@ -22,8 +22,8 @@ the group, or is deleted, no longer gets in; its open connections are cut.
 - **On each node a port has one owner.** All pods dial the same address, so a caller
   cannot tell `api1` on one node from `api2` on another if both open port 8080 to it, and
   no container on its node could then reach either. `container apply` refuses the
-  declaration that would lead to this through a group, also while the nodes are not
-  connected (no `pod_subnet`). Give the two different ports. If each node is to have an
+  declaration that would lead to this, through a group or by name, also while the nodes
+  are not connected (no `pod_subnet`). Give the two different ports. If each node is to have an
   `api` for its own callers only, give each node its own group too.
 - **A misspelt group lets nobody in.** `container get` says so in `drift`:
   `api peer_ports: no other container has "wokers" in its peer_groups`. A misspelt name on

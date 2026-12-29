@@ -7,7 +7,7 @@
 # replies from the IPv4 and the IPv6 VIP: the Fragmentation Needed or Packet Too
 # Big the l4lb sends on to the node reaches the pod.
 #
-# Runs workload/netdp's TestXPeerRealFullSize in one privileged container (no
+# Runs workload/netdp's tests with real sockets in one privileged container (no
 # compose stack): two node netns joined by a veth LAN of MTU 1500, pods wired
 # by the CNI's podnet.Setup, a netdp Datapath per node. Checks:
 #   - 1 MiB over TCP from a pod of node A to a peer port of a pod of node B and
@@ -18,6 +18,10 @@
 #   - TestXPeerAnswersWhatNoLongerFits, TestXPeerSizesGSOBySegment
 #     (BPF_PROG_TEST_RUN): the ICMP error byte for byte, and GSO packets sized
 #     by their segments;
+#   - TestXPeerRealOffload: UDP GSO; TCP and UDP cut into segments by the sending
+#     node; TCP put together by the receiving one (GRO);
+#   - TestXPeerRealHeadersNotLinear: IPIP from a node or an l4lb whose headers the
+#     NIC left in page fragments is delivered (an older netdp.o drops it);
 #   - TestVIPRealPathMTU (netns of its own; needs the ipip and sit modules): a
 #     1 MiB download from a pod's VIP port through a link of MTU 1300 completes,
 #     over IPv4 and over IPv6.
@@ -41,13 +45,14 @@ echo "=== peer ports across nodes: full-size TCP and UDP (privileged container) 
 rc=0
 docker run --rm --privileged -v "$PWD/$stage:/t" -w /t alpine:3 sh -c '
 	mount -t bpf bpf /sys/fs/bpf &&
-	./netdp.test -test.v -test.run "^(TestXPeerRealFullSize|TestXPeerAnswersWhatNoLongerFits|TestXPeerSizesGSOBySegment|TestVIPRealPathMTU)$" > out 2>&1; rc=$?
+	./netdp.test -test.v -test.run "^(TestXPeerRealFullSize|TestXPeerRealOffload|TestXPeerRealHeadersNotLinear|TestXPeerAnswersWhatNoLongerFits|TestXPeerSizesGSOBySegment|TestVIPRealPathMTU)$" > out 2>&1; rc=$?
 	grep -E "^ *(--- |PASS|FAIL|ok)|node [AB]:|xpeer_|path MTU" out; exit $rc' || rc=$?
 
 echo "=== result ==="
 fail=0
 [ "$rc" -eq 0 ] || fail=1
 for t in "TestXPeerRealFullSize/tcp" "TestXPeerRealFullSize/tcp_without_offload" "TestXPeerRealFullSize/udp" \
+	"TestXPeerRealOffload" "TestXPeerRealHeadersNotLinear" \
 	"TestXPeerAnswersWhatNoLongerFits" "TestXPeerSizesGSOBySegment" "TestVIPRealPathMTU/ipv4" "TestVIPRealPathMTU/ipv6"; do
 	# Passed, not skipped (a SKIP also exits 0).
 	if grep -qE "^ *--- PASS: $t " "$stage/out"; then

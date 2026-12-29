@@ -68,12 +68,25 @@ both nodes, and the control plane logs the reason
   but its connections across nodes stay closed until the control plane
   connects: its pods have new addresses, which only the control plane can tell
   the other nodes.
-- **A port two containers declare is given to neither** on a node that sees
-  both (a container of its own and a remote one, or two remote ones that name
-  its pods). The agent logs it (`netdp: remote endpoints`).
+- **On each node a port has one owner**: a container of the node that declares
+  it, or one of another node that lets a container of this node in. Two owners
+  are not told apart by who may call them, and would cut each other's callers.
+  `container apply` refuses the declaration that would bring a second owner to a
+  node, also while the nodes are not connected (no `pod_subnet`). Give the two
+  different ports.
+  A conflict that is in the declarations already is not refused again on the
+  same node, so its containers can still be changed. Two applies at the same moment can also
+  bring one. The node then gives the port to neither, and its agent logs it
+  (`netdp: remote endpoints`).
+- **Packets have 20 bytes less room** than the node's interface (IPIP's header).
+  The datapath tells a pod that sends a larger one (ICMP Fragmentation Needed),
+  and the pod keeps to it: no MTU has to be set. For UDP see the limit below.
 
 ## Limits
 
+- A UDP socket that leaves fragmenting to the kernel (Linux' default) gets no
+  datagram of more than 1452 bytes through, with a 1500-byte interface: the
+  datapath passes no fragments.
 - The node address is the first address of the node's bound interface as its
   stats report it. The datapath sends from the interface's primary IPv4. On a
   node where the two differ (several addresses on the interface), the other

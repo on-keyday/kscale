@@ -318,9 +318,10 @@ func TestApplyPeerGroups(t *testing.T) {
 	}
 }
 
-// On a node a peer port has one owner, wherever that runs. A group must not bring a second
-// one: joining it would cut the callers of a container the caller has nothing to do with.
-func TestApplyRefusesPortConflictThroughGroup(t *testing.T) {
+// On a node a peer port has one owner, wherever that runs. An apply must not bring a second
+// one, by name or through a group: it would cut the callers of a container that has
+// nothing to do with the applied one.
+func TestApplyRefusesPortConflictAcrossNodes(t *testing.T) {
 	ctx := context.Background()
 	type decl struct {
 		name, node    string
@@ -341,7 +342,13 @@ func TestApplyRefusesPortConflictThroughGroup(t *testing.T) {
 		{"second owner where a caller is let in from elsewhere", []decl{{"api2", "n2", workers, nil}, {"w", "n1", nil, []string{"workers"}}}, decl{"api1", "n1", web, nil}, true},
 		{"another port", []decl{{"api1", "n1", []string{"tcp:81:group:web"}, nil}, {"api2", "n2", workers, nil}}, decl{"w", "n1", nil, []string{"workers"}}, false},
 		{"a caller on every node connects inside each only", []decl{{"api1", "n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"w", "workload/*", nil, []string{"workers"}}, false},
-		{"by name, as before", []decl{{"api1", "n1", []string{"tcp:8080:x"}, nil}, {"api2", "n2", []string{"tcp:8080:w"}, nil}}, decl{"w", "n1", nil, nil}, false},
+		{"by name: a caller comes to the node of another owner", []decl{{"api1", "n1", []string{"tcp:8080:x"}, nil}, {"api2", "n2", []string{"tcp:8080:w"}, nil}}, decl{"w", "n1", nil, nil}, true},
+		{"by name: a caller comes to a node of its own", []decl{{"api1", "n1", []string{"tcp:8080:x"}, nil}, {"api2", "n2", []string{"tcp:8080:w"}, nil}}, decl{"w", "n3", nil, nil}, false},
+		{"by name: api1 has callers elsewhere only, api2 lets a container of api1's node in", []decl{{"a", "n1", nil, nil}, {"y", "n3", nil, nil}, {"api1", "n1", []string{"tcp:8080:y"}, nil}}, decl{"api2", "n2", []string{"tcp:8080:a"}, nil}, true},
+		{"by name: the same port for the callers of one's own node", []decl{{"a", "n1", nil, nil}, {"b", "n2", nil, nil}, {"api1", "n1", []string{"tcp:8080:a"}, nil}}, decl{"api2", "n2", []string{"tcp:8080:b"}, nil}, false},
+		{"by name: two owners elsewhere", []decl{{"w", "n3", nil, nil}, {"api1", "n1", []string{"tcp:8080:w"}, nil}}, decl{"api2", "n2", []string{"tcp:8080:w"}, nil}, true},
+		{"by name: another protocol", []decl{{"w", "n3", nil, nil}, {"api1", "n1", []string{"tcp:8080:w"}, nil}}, decl{"api2", "n2", []string{"udp:8080:w"}, nil}, false},
+		{"by name: an owner opens one more port", []decl{{"a", "n1", nil, nil}, {"api1", "n1", []string{"tcp:8080:a"}, nil}, {"b", "n1", nil, nil}, {"api2", "n2", []string{"tcp:9090:b"}, nil}}, decl{"api2", "n2", []string{"tcp:9090:b", "tcp:8080:b"}, nil}, true},
 		{"not the applied one's conflict", []decl{{"api1", "n1", web, nil}, {"api2", "n2", workers, nil}}, decl{"other", "n1", nil, []string{"else"}}, false},
 	} {
 		s := &container.Service{Handlers: container.New()}
@@ -358,5 +365,46 @@ func TestApplyRefusesPortConflictThroughGroup(t *testing.T) {
 		if err := do(c.apply); (err != nil) != c.want || err != nil && !strings.Contains(err.Error(), "two owners") {
 			t.Errorf("%s: %v, want refused=%v", c.name, err, c.want)
 		}
+	}
+}
+
+// Conflicts that are in the store already (from before they were refused, or from two
+// applies at once) do not keep their containers from being changed.
+func TestApplyAcceptsPortConflictItDoesNotBring(t *testing.T) {
+	ctx := context.Background()
+	h := container.New()
+	s := &container.Service{Handlers: h}
+	args := func(name, node, image string, ports ...string) *pbaccess.ResourceContainerActionApplyArgsDTO {
+		return &pbaccess.ResourceContainerActionApplyArgsDTO{Name: name, Node: node, Image: image, Network: "pod", PeerPorts: ports}
+	}
+	for _, a := range []*pbaccess.ResourceContainerActionApplyArgsDTO{
+		args("w", "n1", "img:1"), args("api1", "n1", "img:1", "tcp:8080:w"), args("api2", "n2", "img:1", "tcp:8080:w"), args("v", "n4", "img:1"),
+	} {
+		if _, err := h.Apply(ctx, a); err != nil { // past the checks
+			t.Fatal(err)
+		}
+	}
+	for _, a := range []*pbaccess.ResourceContainerActionApplyArgsDTO{
+		args("w", "n1", "img:2"), args("api1", "n1", "img:2", "tcp:8080:w"), args("api2", "n2", "img:2", "tcp:8080:w"),
+	} {
+		if _, err := s.Apply(ctx, a); err != nil {
+			t.Errorf("%s with another image: %v", a.Name, err)
+		}
+	}
+	// It is the same one when an owner moves off the node and still lets w in, whichever
+	// of the two moves.
+	for _, a := range []*pbaccess.ResourceContainerActionApplyArgsDTO{
+		args("api1", "n3", "img:2", "tcp:8080:w"), args("api1", "n1", "img:2", "tcp:8080:w"),
+	} {
+		if _, err := s.Apply(ctx, a); err != nil {
+			t.Errorf("api1 to %s: %v", a.Node, err)
+		}
+	}
+	// A conflict on another node is a new one.
+	if _, err := s.Apply(ctx, args("api1", "n1", "img:2", "tcp:8080:w", "tcp:8080:v")); err != nil {
+		t.Errorf("one owner on n4: %v", err)
+	}
+	if _, err := s.Apply(ctx, args("api2", "n2", "img:2", "tcp:8080:w", "tcp:8080:v")); err == nil || !strings.Contains(err.Error(), `two owners on node "n4"`) {
+		t.Errorf("a second owner on n4: %v", err)
 	}
 }
