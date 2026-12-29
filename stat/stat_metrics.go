@@ -105,6 +105,8 @@ const StatAppStatus = "appstat"
 
 const StatLoadBalancerID = "lb_id"
 
+const StatLeaving = "leaving"
+
 const StatKernelVersion = "kernel_version"
 
 const StatOs = "os"
@@ -306,6 +308,7 @@ var StatMetricsCdnAppRealtime = []string{
 	StatBoundInterfaces,
 	StatAppStatus,
 	StatLoadBalancerID,
+	StatLeaving,
 }
 
 var StatMetricsPopcache = []string{
@@ -709,6 +712,13 @@ func AppendAppStatusString(buf *strings.Builder, indent string, value consts.App
 func AppendLoadBalancerIDString(buf *strings.Builder, indent string, value uint32) {
 	buf.WriteString(indent)
 	buf.WriteString("Load Balancer ID: ")
+	buf.WriteString(fmt.Sprintf("%v", value))
+	buf.WriteString("\n")
+}
+
+func AppendLeavingString(buf *strings.Builder, indent string, value bool) {
+	buf.WriteString(indent)
+	buf.WriteString("Leaving: ")
 	buf.WriteString(fmt.Sprintf("%v", value))
 	buf.WriteString("\n")
 }
@@ -1214,6 +1224,7 @@ type CdnAppRealtimeStat struct {
 	BoundInterfaces []string         `json:"bound_ifaces"`
 	AppStatus       consts.AppStatus `json:"appstat"`
 	LoadBalancerID  uint32           `json:"lb_id"`
+	Leaving         bool             `json:"leaving"`
 }
 
 type PopcacheStat struct {
@@ -1670,6 +1681,9 @@ func (s *CdnAppRealtimeStat) Equal(other *CdnAppRealtimeStat) bool {
 	if s.LoadBalancerID != other.LoadBalancerID {
 		return false
 	}
+	if s.Leaving != other.Leaving {
+		return false
+	}
 	return true
 }
 
@@ -1678,6 +1692,7 @@ func (s *CdnAppRealtimeStat) AppendString(buf *strings.Builder, indent string) {
 	AppendBoundInterfacesString(buf, indent, s.BoundInterfaces)
 	AppendAppStatusString(buf, indent, s.AppStatus)
 	AppendLoadBalancerIDString(buf, indent, s.LoadBalancerID)
+	AppendLeavingString(buf, indent, s.Leaving)
 }
 
 func (s *PopcacheStat) Equal(other *PopcacheStat) bool {

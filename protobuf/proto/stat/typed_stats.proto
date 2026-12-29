@@ -93,6 +93,7 @@ message CdnAppRealtimeStat {
     StringList bound_ifaces = 2;
     optional uint32 appstat = 3;
     optional uint32 lb_id = 4;
+    optional bool leaving = 5;
 }
 
 message PopcacheStat {

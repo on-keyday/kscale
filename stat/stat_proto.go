@@ -318,6 +318,10 @@ func (s *CdnAppRealtimeStat) ToProto() *pbstat.CdnAppRealtimeStat {
 		tmp := s.LoadBalancerID
 		out.LbId = &tmp
 	}
+	{
+		tmp := s.Leaving
+		out.Leaving = &tmp
+	}
 	return out
 }
 
@@ -340,6 +344,9 @@ func (s *CdnAppRealtimeStat) FromProto(in *pbstat.CdnAppRealtimeStat) {
 	}
 	if in.LbId != nil {
 		s.LoadBalancerID = *in.LbId
+	}
+	if in.Leaving != nil {
+		s.Leaving = *in.Leaving
 	}
 }
 

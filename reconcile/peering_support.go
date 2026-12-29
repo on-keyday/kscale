@@ -275,6 +275,9 @@ func (m *peeringMembers) lookup(dpType, cn string) (e stat.DestEntry, held bool,
 
 // entries returns the entries of the dpType nodes, sorted by ServerID: the connected
 // ones and those held. A held one gives way to a node that has its address now.
+// Those that are leaving (their agent was told to stop, and serves on for a moment) are
+// left out if another one is not, so that the targets send them nothing when they close.
+// The last ones stay: they serve until they really go.
 func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.DestEntry {
 	cns := map[string]bool{}
 	for _, p := range connected {
@@ -285,7 +288,7 @@ func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.D
 			cns[cn] = true
 		}
 	}
-	var out []stat.DestEntry
+	var out, leaving []stat.DestEntry
 	held := map[string]stat.DestEntry{}
 	for cn := range cns {
 		e, isHeld, err := m.lookup(dpType, cn)
@@ -296,9 +299,14 @@ func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.D
 			}
 		case isHeld:
 			held[cn] = e
+		case reportsLeaving(m.cache.Get(cn)):
+			leaving = append(leaving, e)
 		default:
 			out = append(out, e)
 		}
+	}
+	if len(out) == 0 {
+		out = leaving
 	}
 	live := len(out)
 	for cn, h := range held {
@@ -313,6 +321,12 @@ func (m *peeringMembers) entries(dpType string, connected []*peer.Peer) []stat.D
 	slices.SortFunc(out, func(a, b stat.DestEntry) int { return cmp.Compare(a.ServerID, b.ServerID) })
 	m.save()
 	return out
+}
+
+func reportsLeaving(batch *pbstat.StatBatch) bool {
+	return slices.ContainsFunc(batch.Stats, func(s *pbstat.Stats) bool {
+		return s.CdnAppRealtime != nil && s.CdnAppRealtime.Leaving != nil && *s.CdnAppRealtime.Leaving
+	})
 }
 
 func reportsStopped(batch *pbstat.StatBatch) bool {

@@ -1,0 +1,33 @@
+# Added to docker-compose.yml by phase 30: the popcache agent under a shell that starts it
+# again, so that stopping it does not end the container, and with it the network namespace
+# its net agent is in; and a second popcache node (node2, own data dir like gpunode's).
+# /flags: more flags for the next start.
+services:
+  popcache:
+    command: &loop
+      - sh
+      - -c
+      - |
+        while :; do
+          popcacheagent --addr 10.5.0.2:9443 --data $$DATA --node $$NODE --file-dir $$DATA/popcache_files $$(cat /flags 2>/dev/null)
+        done
+    environment: ["DATA=/data", "NODE=node1"]
+  popcache2:
+    image: kscale-e2e
+    privileged: true
+    command: *loop
+    environment: ["DATA=/data/node2", "NODE=node2"]
+    volumes: ["shared:/data"]
+    networks:
+      pop:
+        ipv4_address: 10.5.0.24
+    depends_on: [cp]
+    profiles: ["popcache2"]
+  net2:
+    image: kscale-e2e
+    privileged: true
+    network_mode: "service:popcache2"
+    command: ["netagent", "--addr", "10.5.0.2:9443", "--data", "/data/node2", "--node", "node2"]
+    volumes: ["shared:/data"]
+    depends_on: [popcache2]
+    profiles: ["popcache2"]

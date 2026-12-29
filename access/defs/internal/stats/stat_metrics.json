@@ -379,6 +379,15 @@
             "proto_presence": true
         },
         {
+            "name": "leaving",
+            "display_name": "Leaving",
+            "long_name": "Leaving",
+            "type": "bool",
+            "category": "cdn_app_realtime",
+            "proto_presence": true,
+            "sample_value": ["true", "false"]
+        },
+        {
             "name": "kernel_version",
             "display_name": "Kernel Version",
             "type": "string",

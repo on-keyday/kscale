@@ -241,6 +241,43 @@ func TestPeeringMembersHold(t *testing.T) {
 	})
 }
 
+// A popcache whose agent is about to end is no destination while another one serves, also
+// after its agent is gone and its last stats remain; the last ones stay until they go.
+func TestPeeringLeavingPopcache(t *testing.T) {
+	const peerPop2 = "p2.popcache.dp.system.example"
+	cache := &peerStats{m: map[string]*pbstat.StatBatch{}}
+	m := newPeeringMembers(cache, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	peers := l4Peers(t, peerPop, peerPop2)
+	leave := func(cn string) {
+		leaving := true
+		cache.m[cn].Stats[2].CdnAppRealtime.Leaving = &leaving
+	}
+	want := func(when string, want ...uint32) {
+		t.Helper()
+		var got []uint32
+		for _, e := range m.entries("popcache", peers) {
+			got = append(got, e.ServerID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: %v, want %v", when, got, want)
+		}
+	}
+	cache.report(peerPop, 7, consts.AppStatusRunning)
+	cache.report(peerPop2, 8, consts.AppStatusRunning)
+	want("both run", 7, 8)
+	leave(peerPop)
+	want("one leaves", 8)
+	cache.report(peerPop, 7, consts.AppStatusInitialized)
+	want("its next process has not started", 8)
+	cache.report(peerPop, 7, consts.AppStatusRunning)
+	want("it serves again", 7, 8)
+	leave(peerPop)
+	leave(peerPop2)
+	want("both leave", 7, 8)
+	cache.forget(peerPop2)
+	want("the last one leaves", 7)
+}
+
 // A target that the control plane has sent nothing yet, with no l4lb known: the empty set
 // waits as long as a remembered l4lb is held, and then does go out.
 func TestPeeringEmptySetReachesANewTarget(t *testing.T) {

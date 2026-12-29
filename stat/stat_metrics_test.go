@@ -268,6 +268,7 @@ func TestCdnAppRealtimeStatProtoRoundTrip(t *testing.T) {
 	s.AppStatus = consts.AppStatusRunning
 	s.LoadBalancerID = uint32(10000000)
 
+	s.Leaving = true
 	p := s.ToProto()
 	if p == nil {
 		t.Fatalf("ToProto returned nil")
@@ -924,6 +925,7 @@ func TestCdnAppRealtimeStatAppendString(t *testing.T) {
 	s.AppStatus = consts.AppStatusRunning
 	s.LoadBalancerID = uint32(10000000)
 
+	s.Leaving = true
 	var buf strings.Builder
 	s.AppendString(&buf, "")
 	output := buf.String()
@@ -938,6 +940,9 @@ func TestCdnAppRealtimeStatAppendString(t *testing.T) {
 	}
 	if !strings.Contains(output, "Load Balancer ID: ") {
 		t.Errorf("AppendString output missing metric Load Balancer ID")
+	}
+	if !strings.Contains(output, "Leaving: ") {
+		t.Errorf("AppendString output missing metric Leaving")
 	}
 	fmt.Printf("AppendString output:\n%s", output)
 }

@@ -85,6 +85,10 @@ type Server struct {
 	// last one, are closed; listening is what they were opened with.
 	instanceDone chan struct{}
 	listening    listenSettings
+	tcpServers   []*http.Server // of the running instance: HTTP and HTTPS
+	http3Server  *http3.Server  // likewise, the one that serves until Leave; nil without TLS
+	// leaving: see Leave.
+	leaving atomic.Bool
 
 	connStat   popmetrics.PoPMetricsWithLock
 	launchOnce sync.Once
@@ -1010,7 +1014,19 @@ func (s *Server) setHandlers() http.Handler {
 
 	mux.HandleFunc("/", s.mainHandler)
 
-	return s.guardBodies(rps)
+	return s.closeWhenLeaving(s.guardBodies(rps))
+}
+
+// closeWhenLeaving ends a client's TCP connection with the answer it gets after Leave.
+// HTTP/2 makes a GOAWAY of the field. It does not see SetKeepAlivesEnabled, which is
+// for net/http's own HTTP/2 only.
+func (s *Server) closeWhenLeaving(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor < 3 && s.leaving.Load() {
+			w.Header().Set("Connection", "close")
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // withRequestLog wraps h so every request is recorded, when a request log is set.
@@ -1040,10 +1056,13 @@ func (s *Server) getConnStateLogger() func(conn net.Conn, state http.ConnState) 
 	}
 }
 
+// shutdownTimeout is how long open requests may take after the server was told to stop.
+const shutdownTimeout = 5 * time.Second
+
 func (s *Server) setupShutdown(ctx context.Context, shutdown interface{ Shutdown(context.Context) error }, gr *errgroup.Group) {
 	gr.Go(func() error {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		if err := shutdown.Shutdown(shutdownCtx); err != nil {
 			s.logger.Error("Failed to shutdown server", "error", err)
@@ -1073,6 +1092,7 @@ func (s *Server) setupHTTPServer(ctx context.Context, mux http.Handler, gr *errg
 	}
 	s.setTimeout(httpServ)
 	s.trackConns(httpServ)
+	s.tcpServers = append(s.tcpServers, httpServ)
 	addr := httpServ.Addr
 	if addr == "" {
 		addr = ":http" // as ListenAndServe
@@ -1198,14 +1218,21 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 	if err != nil {
 		return fmt.Errorf("address token key: %w", err)
 	}
-	srv := &http3.Server{
-		Addr:    s.HTTP3ListenAddr,
-		Handler: mux,
-		Logger:  s.logger,
+	newServer := func() *http3.Server {
+		srv := &http3.Server{
+			Addr:    s.HTTP3ListenAddr,
+			Handler: mux,
+			Logger:  s.logger,
+		}
+		if s.connTracker != nil {
+			srv.ConnContext = s.connTracker.QUICConnContext
+		}
+		return srv
 	}
-	if s.connTracker != nil {
-		srv.ConnContext = s.connTracker.QUICConnContext
-	}
+	// afterLeave takes the new connections once Leave has shut srv down, which stays with
+	// those it has: a http3.Server cannot send its GOAWAY and go on accepting.
+	srv, afterLeave := newServer(), newServer()
+	s.http3Server = srv
 	var pkt net.PacketConn
 	if s.customPacketListener != nil {
 		pkt, err = s.customPacketListener("udp", s.HTTP3ListenAddr, s.logger)
@@ -1268,8 +1295,15 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 		defer tr.Close()
 		defer qlis.Close()
 		err := srv.ServeListener(qlis)
+		if errors.Is(err, http.ErrServerClosed) && ctx.Err() == nil {
+			err = afterLeave.ServeListener(qlis)
+		}
 		if err != nil {
 			if errors.Is(err, http.ErrServerClosed) {
+				if s.leaving.Load() {
+					// Closing the transport below cuts the connections: first their answers.
+					s.shutdownHTTP3(srv, afterLeave)
+				}
 				s.logger.Info("HTTP/3 server closed")
 				return nil
 			}
@@ -1280,7 +1314,20 @@ func (s *Server) setupHTTP3Server(ctx context.Context, mux http.Handler, gr *err
 	})
 
 	s.setupShutdown(ctx, srv, gr)
+	s.setupShutdown(ctx, afterLeave, gr)
 	return nil
+}
+
+// shutdownHTTP3 tells the clients of srvs to go (GOAWAY), and closes after shutdownTimeout
+// the connections that are still there.
+func (s *Server) shutdownHTTP3(srvs ...*http3.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	for _, srv := range srvs {
+		if err := srv.Shutdown(ctx); err != nil {
+			s.logger.Info("HTTP/3 connections closed before they were done", "error", err)
+		}
+	}
 }
 
 // defaultHTTP2WriteByteTimeout closes an HTTP/2 connection that has data to send but
@@ -1307,6 +1354,7 @@ func (s *Server) setupHTTPSServer(ctx context.Context, mux http.Handler, gr *err
 	}
 	s.setTimeout(tlsServ) // before http2.ConfigureServer, which reads it
 	s.trackConns(tlsServ)
+	s.tcpServers = append(s.tcpServers, tlsServ)
 
 	lis, err := net.Listen("tcp", s.SecureListenAddr)
 	if err != nil {
@@ -1379,6 +1427,7 @@ func (s *Server) startServer(ctx context.Context) (err error) {
 	}()
 	s.logger.Info("Starting HTTP server", "address", s.InsecureListenAddr)
 	s.runCtx.Store(&cancelCtx)
+	s.tcpServers, s.http3Server = nil, nil
 
 	mux := s.setHandlers()
 
@@ -1520,6 +1569,33 @@ func (s *Server) Stop() {
 	s.runningInstanceCancel = nil
 }
 
+// Leave prepares for the end of the process while the server goes on answering, new
+// connections too. The clients of open connections are told to open another, which goes
+// where the l4lb then sends it: HTTP/1.1 ones are closed when idle or with their next
+// answer, HTTP/2 ones get a GOAWAY with their next answer (idle ones are left alone:
+// net/http has no way to tell them), HTTP/3 ones get it now and are closed after
+// shutdownTimeout. HTTP/3 cannot wait: once the l4lb sends the client's packets to
+// another node, nothing answers them until this one closes the connection.
+// Like Start and Stop, not safe for concurrent use with them.
+func (s *Server) Leave() {
+	s.leaving.Store(true)
+	for _, srv := range s.tcpServers {
+		srv.SetKeepAlivesEnabled(false)
+	}
+	if s.http3Server != nil {
+		go s.shutdownHTTP3(s.http3Server)
+	}
+}
+
+// StopAndWait is Stop, and returns when the listeners are closed and the requests are
+// answered or cut (setupShutdown bounds that), with the clients told.
+func (s *Server) StopAndWait() {
+	if s.runningInstanceCancel != nil {
+		s.Stop()
+		<-s.instanceDone
+	}
+}
+
 // listenSettings are the settings that only a start applies.
 type listenSettings struct {
 	http, https, http3 string
@@ -1554,10 +1630,7 @@ func (s *Server) CheckDefaultCert() error {
 // at most a few seconds), and opens them with the current settings. After an error
 // the server is stopped.
 func (s *Server) Restart(ctx context.Context) error {
-	if s.runningInstanceCancel != nil {
-		s.Stop()
-		<-s.instanceDone // or the new listeners could find their ports taken
-	}
+	s.StopAndWait() // or the new listeners could find their ports taken
 	return s.Start(ctx)
 }
 

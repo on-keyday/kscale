@@ -12,6 +12,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log/slog"
 	"os"
@@ -56,14 +57,17 @@ func main() {
 	cacheMaxObjectBytes := fs.Int64("cache-max-object-bytes", cache.DefaultMaxObjectBytes, "largest single response the HTTP cache stores; a larger one is streamed to the client and not stored. Capped at --cache-max-bytes")
 	restoreAfter := fs.Duration("restore-after", time.Minute, "if the control plane has not connected this long after startup, serve again with the config, sites and wasm modules it last applied (kept in <data>/applied.popcache.json, which holds the QUIC-LB shared secret); 0 disables and deletes that file")
 	restoreMaxAge := fs.Duration("restore-max-age", 7*24*time.Hour, "do not restore a config last confirmed by a connected control plane longer ago than this (0 = no limit)")
+	leaveWait := fs.Duration("leave-wait", 10*time.Second, "after SIGTERM or SIGINT, serve on for this long before closing the listeners, so that the l4lbs stop sending new connections here first (the control plane tells them within about 5s, if another popcache serves); 0 = close at once. A second signal ends the process at once")
 	_ = fs.Parse(os.Args[1:])
 	if *cacheMaxBytes < 0 || *cacheMaxObjectBytes <= 0 {
 		logger.Error("--cache-max-bytes must be >= 0 and --cache-max-object-bytes > 0", "cache-max-bytes", *cacheMaxBytes, "cache-max-object-bytes", *cacheMaxObjectBytes)
 		os.Exit(1)
 	}
 	domain = *domainFlag
-	ctx, stop := sigctx.Context()
+	signalled, stop := sigctx.Context()
 	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	// Node-local file root, shared between the substrate's file plane (DpFile.send)
 	// and the popcache server (WasmService.Register reads the same dir).
@@ -80,6 +84,13 @@ func main() {
 		logger.Error("controller", "error", err)
 		os.Exit(1)
 	}
+	// ctx outlives the signal by Leave: the control plane has to hear of it.
+	go func() {
+		<-signalled.Done()
+		stop() // a second signal kills
+		ctrl.Leave(*leaveWait)
+		cancel()
+	}()
 	// What lets clients of the previous process learn at once that their QUIC
 	// connections are gone (stateless reset).
 	nodeKey, err := server.LoadNodeKey(filepath.Join(*dataDir, "quic.popcache.key"))

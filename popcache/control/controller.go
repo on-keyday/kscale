@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/on-keyday/kscale/consts"
 	"github.com/on-keyday/kscale/dataplane"
@@ -36,6 +37,7 @@ type Controller struct {
 	runCtx     context.Context // Start's: the listeners' lifetime
 	restored   bool            // see MarkRestored
 	pushed     bool            // a config was pushed since the restore
+	leaving    bool            // see Leave
 
 	// opMu serializes what opens and closes the listeners.
 	opMu sync.Mutex
@@ -119,6 +121,31 @@ func (c *Controller) Stop() error {
 	c.mu.Unlock()
 	c.lc.SetStopped()
 	return nil
+}
+
+// Leave ends the service before the process ends, without a moment in which the l4lbs send
+// new connections to a node where nothing listens. It reports that the node is leaving and
+// serves on for wait, in which the control plane takes the node out of the l4lbs'
+// destinations if another popcache serves (reconcile's peeringMembers); then it closes the
+// listeners and returns when the requests are answered or cut.
+//
+// The node does not become Stopped: that is what an operator does to it, and this one is
+// to be started again with the next process.
+func (c *Controller) Leave(wait time.Duration) {
+	c.mu.Lock()
+	c.leaving = true
+	started := c.started // else no l4lb has it
+	c.mu.Unlock()
+	if started {
+		c.logger.Info("popcache: leaving; serving on until the l4lbs send nothing new", "wait", wait)
+		c.opMu.Lock()
+		c.srv.Leave()
+		c.opMu.Unlock()
+		time.Sleep(wait)
+	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	c.srv.StopAndWait()
 }
 
 // RestoresAppliedConfig opts popcache into dataplane.Restorable. Of the Hooks'
@@ -247,11 +274,15 @@ func (c *Controller) Stats() []*pbstat.Stats {
 	if c.started && c.boundIface != "" && c.serverID != 0 {
 		id := c.serverID
 		appstat := uint32(consts.AppStatusRunning)
-		entries = append(entries, &pbstat.Stats{CdnAppRealtime: &pbstat.CdnAppRealtimeStat{
+		identity := &pbstat.CdnAppRealtimeStat{
 			BoundIfaces: &pbstat.StringList{Items: []string{c.boundIface}},
 			LbId:        &id,
 			Appstat:     &appstat,
-		}})
+		}
+		if leaving := c.leaving; leaving {
+			identity.Leaving = &leaving
+		}
+		entries = append(entries, &pbstat.Stats{CdnAppRealtime: identity})
 	}
 	c.mu.Unlock()
 	return append([]*pbstat.Stats{c.lc.Stat()}, entries...)

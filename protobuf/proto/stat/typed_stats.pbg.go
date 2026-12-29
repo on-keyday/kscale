@@ -3972,6 +3972,7 @@ type CdnAppRealtimeStat struct {
 	BoundIfaces *StringList `json:"bound_ifaces,omitempty"`
 	Appstat     *uint32     `json:"appstat,omitempty"`
 	LbId        *uint32     `json:"lb_id,omitempty"`
+	Leaving     *bool       `json:"leaving,omitempty"`
 }
 
 func (p *CdnAppRealtimeStat) Read(data io.Reader) error {
@@ -4022,6 +4023,16 @@ func (p *CdnAppRealtimeStat) Read(data io.Reader) error {
 				var tmp uint32
 				tmp = uint32((*val).Value)
 				p.LbId = &tmp
+			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Leaving unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			{
+				var tmp bool
+				tmp = (*val).Value != 0
+				p.Leaving = &tmp
 			}
 		default:
 			// skip unknown
@@ -4078,6 +4089,16 @@ func (p *CdnAppRealtimeStat) ReadBuffer(data *bytes.Reader) error {
 				tmp = uint32((*val).Value)
 				p.LbId = &tmp
 			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Leaving unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			{
+				var tmp bool
+				tmp = (*val).Value != 0
+				p.Leaving = &tmp
+			}
 		default:
 			// skip unknown
 		}
@@ -4129,6 +4150,16 @@ func (p *CdnAppRealtimeStat) Decode(data []byte) error {
 				var tmp uint32
 				tmp = uint32((*val).Value)
 				p.LbId = &tmp
+			}
+		case 5:
+			val := field.ValueVi()
+			if val == nil {
+				return fmt.Errorf("field Leaving unexpected wire type. expect Varint but got %s", field.Tag.Type())
+			}
+			{
+				var tmp bool
+				tmp = (*val).Value != 0
+				p.Leaving = &tmp
 			}
 		default:
 			// skip unknown
@@ -4190,6 +4221,20 @@ func (p *CdnAppRealtimeStat) Encode(w io.Writer) error {
 			return err
 		}
 	}
+	field.Tag.SetNumber(5)
+	if p.Leaving != nil {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if *p.Leaving {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
+		if err := field.Write(w); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (p *CdnAppRealtimeStat) EncodeBuffer(w *bytes.Buffer) error {
@@ -4240,6 +4285,20 @@ func (p *CdnAppRealtimeStat) EncodeBuffer(w *bytes.Buffer) error {
 	if p.LbId != nil {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(*p.LbId)})
+		if err := field.WriteBuffer(w); err != nil {
+			return err
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Leaving != nil {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if *p.Leaving {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if err := field.WriteBuffer(w); err != nil {
 			return err
 		}
@@ -4300,6 +4359,22 @@ func (p *CdnAppRealtimeStat) Append(w []byte) ([]byte, error) {
 	if p.LbId != nil {
 		field.Tag.SetType(wire.WireType_Varint)
 		field.SetValueVi(wire.Varint{Value: uint64(*p.LbId)})
+		if appendTmp, err := field.Append(w); err != nil {
+			return nil, err
+		} else {
+			w = appendTmp
+		}
+	}
+	field.Tag.SetNumber(5)
+	if p.Leaving != nil {
+		field.Tag.SetType(wire.WireType_Varint)
+		{
+			bVal := uint64(0)
+			if *p.Leaving {
+				bVal = 1
+			}
+			field.SetValueVi(wire.Varint{Value: bVal})
+		}
 		if appendTmp, err := field.Append(w); err != nil {
 			return nil, err
 		} else {
