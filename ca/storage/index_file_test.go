@@ -493,6 +493,112 @@ func TestRewriteInPlaceLeavesDamage(t *testing.T) {
 	}
 }
 
+// An index that gets shorter, as putting back the one before an appended record does, is synced
+// before it is truncated. What the disk has at that point is an index a start opens, and when
+// that sync fails the storage does not forget what index.dat should hold.
+func TestRewriteInPlaceSyncsBeforeShortening(t *testing.T) {
+	for _, syncFails := range []bool{false, true} {
+		e := newIndexEnv(t)
+		before := e.index(t)
+		// As in TestSaveInDoubtThatCannotBeUndone: index.dat has the record, its names did not
+		// get on the disk, and the index before it could not be written back. The storage keeps
+		// that one in mind, and index.dat is one record longer than it.
+		prevDir, prevTemp, prevAt := syncStorageDir, writeTemp, writeIndexAt
+		inDoubt := false
+		syncStorageDir = func(d *os.Root) error {
+			if !bytes.Equal(e.index(t), before) { // the record is in the file
+				inDoubt = true
+				return errors.New("I/O error")
+			}
+			return prevDir(d)
+		}
+		writeTemp = func(f *os.File, data []byte) error {
+			if inDoubt {
+				return syscall.ENOSPC
+			}
+			return prevTemp(f, data)
+		}
+		writeIndexAt = func(*os.File, []byte, int64) (int, error) { return 0, errors.New("I/O error") }
+		if err := e.st.SaveBlob(e.id, "c", indexTestValid, []byte("x")); !errors.Is(err, errIndexInDoubt) {
+			t.Fatalf("save: %v", err)
+		}
+		syncStorageDir, writeTemp, writeIndexAt = prevDir, prevTemp, prevAt
+		if len(e.index(t)) <= len(before) || !bytes.Equal(e.st.intactIndex, before) {
+			t.Fatalf("setup: index.dat has %d bytes, want more than %d; the index kept in mind has %d", len(e.index(t)), len(before), len(e.st.intactIndex))
+		}
+
+		// The cleanup puts the index back, on a full disk. Only the sync that has to come before
+		// the Truncate fails.
+		restore := failIndexWrites(t, syscall.ENOSPC)
+		prevSync, syncs := syncIndexInPlace, 0
+		var atSync []byte
+		syncIndexInPlace = func(f *os.File) error {
+			info, err := f.Stat()
+			if err != nil {
+				return err
+			}
+			if info.Size() <= int64(len(before)) {
+				return prevSync(f) // the file is as short as the index it holds
+			}
+			syncs++
+			if syncs == 1 {
+				if atSync, err = readIndex(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if syncFails && syncs == 1 {
+				return errors.New("I/O error")
+			}
+			return prevSync(f)
+		}
+		err := e.st.DeleteExpired(time.Now())
+		syncIndexInPlace = prevSync
+		restore()
+
+		if syncs == 0 {
+			t.Fatal("index.dat was shortened without a sync")
+		}
+		// What a stop there leaves is one record after those its header was written for, which
+		// openIndex drops.
+		if len(atSync) <= len(before) {
+			t.Fatalf("at that sync index.dat has %d bytes, want more than %d", len(atSync), len(before))
+		}
+		st := openContentTest(t, copyWithIndex(t, e, atSync))
+		wantBlob(t, st, e.id, "b", "first")
+		if _, err := st.LoadBlob(e.id, "c"); !errors.Is(err, ErrNotExist) {
+			t.Fatalf("the record after the header: %v", err)
+		}
+
+		if syncFails {
+			if !errors.Is(err, errIndexInDoubt) {
+				t.Fatalf("cleanup: %v", err)
+			}
+			if !bytes.Equal(e.st.intactIndex, before) {
+				t.Fatalf("the storage forgot its index after a sync that failed: it keeps %d bytes", len(e.st.intactIndex))
+			}
+		} else if err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+
+		// The next cleanup writes the index, and index.dat is one whose header is for its size.
+		if err := e.st.DeleteExpired(time.Now()); err != nil {
+			t.Fatalf("cleanup again: %v", err)
+		}
+		if got := e.index(t); !bytes.Equal(got, before) {
+			t.Fatalf("index.dat has %d bytes, want the %d of the index before the record", len(got), len(before))
+		}
+		if e.st.intactIndex != nil {
+			t.Fatal("index.dat was written, and the storage still holds it in memory")
+		}
+		st = openContentTest(t, e.dir)
+		wantBlob(t, st, e.id, "a", "first")
+		wantBlob(t, st, e.id, "b", "first")
+		if _, err := st.LoadBlob(e.id, "c"); !errors.Is(err, ErrNotExist) {
+			t.Fatalf("the record that was not saved: %v", err)
+		}
+	}
+}
+
 // copyWithIndex copies the files of e's storage and puts index beside them.
 func copyWithIndex(t *testing.T, e *indexEnv, index []byte) string {
 	t.Helper()

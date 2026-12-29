@@ -35,8 +35,9 @@ import (
 //
 // Two cases still see the two writes: an index that such an older control plane left between
 // them, which openIndex and finishCutRewrite repair, and a full disk without that reserve
-// (rewriteInPlace). The repairs need no space either. The control plane as a whole does: it
-// saves its CA state at every start (docs/cp-data-dir.md).
+// (rewriteInPlace), which syncs before it truncates a file that gets shorter. The repairs need
+// no space either. The control plane as a whole does: it saves its CA state at every start
+// (docs/cp-data-dir.md).
 
 const (
 	indexName = "index.dat"
@@ -282,14 +283,17 @@ func (c *dirStorage) changeIndex(old, data []byte, offset int64, n int) error {
 // and in the header. After a stop between the two the next start repairs the index
 // (finishCutRewrite). A stop that cuts a record itself leaves an index that does not open.
 //
-// A write that fails is undone. When that fails too, or the sync does, index.dat may hold a
-// cut record on the disk, and then does not open: what it should hold is kept as intactIndex,
-// from which the next change, or repairIndex, writes all of it. (Syncing again would not do: a
-// file system may drop what it could not write.) certFileLock held.
+// A write that fails is undone. When that fails too, or a sync does, index.dat may hold a cut
+// record on the disk, and then does not open: what it should hold is kept as intactIndex, from
+// which the next change, or repairIndex, writes all of it. (Syncing again would not do: a file
+// system may drop what it could not write.) certFileLock held.
 func (c *dirStorage) rewriteInPlace(old, data []byte, offset int64, n int) error {
 	if c.intactIndex != nil { // index.dat is not old, and may be longer
 		offset, n = index.IndexFileHeaderSize, len(data)-index.IndexFileHeaderSize
 	}
+	// The sync that shortening index.dat needs, kept as a sync error of the whole change: what
+	// the disk may have then is known no better by a sync that works after it.
+	var syncErr error
 	write := func(b []byte) error {
 		if _, err := writeIndexAt(c.certIndex, b[offset:offset+int64(n)], offset); err != nil {
 			return err
@@ -297,8 +301,16 @@ func (c *dirStorage) rewriteInPlace(old, data []byte, offset int64, n int) error
 		if _, err := writeIndexAt(c.certIndex, b[:index.IndexFileHeaderSize], 0); err != nil {
 			return err
 		}
-		// Last: before it, a longer index.dat has one record after those of its header, which
-		// openIndex drops.
+		// Sync before shortening it. A stop between the record and the Truncate leaves one
+		// record after those its header was written for, which openIndex drops; a Truncate that
+		// reaches the disk without that header leaves an index whose size no header is for, and
+		// no start opens it.
+		if info, err := c.certIndex.Stat(); err == nil && info.Size() > int64(len(b)) {
+			if err := syncIndexInPlace(c.certIndex); err != nil {
+				syncErr = errors.Join(syncErr, err)
+				return err
+			}
+		}
 		return c.certIndex.Truncate(int64(len(b)))
 	}
 	want, err := data, write(data)
@@ -308,7 +320,7 @@ func (c *dirStorage) rewriteInPlace(old, data []byte, offset int64, n int) error
 	}
 	// The names too: the disk may still have another file as index.dat, after a change whose
 	// sync of the names failed.
-	syncErr := errors.Join(syncIndexInPlace(c.certIndex), c.syncNamesAgain())
+	syncErr = errors.Join(syncErr, syncIndexInPlace(c.certIndex), c.syncNamesAgain())
 	c.intactIndex = nil
 	if undoErr != nil || syncErr != nil {
 		c.intactIndex = want
