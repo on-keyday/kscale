@@ -1,5 +1,6 @@
 // Command remoteshell is the kscale admin remote-shell client. It opens an EXEC
-// stream to the control plane, which ABAC-gates it (remote_shell policy) and either
+// stream to the control plane, which ABAC-gates it (remote_shell: no predefined policy
+// allows it, so a stock control plane closes the stream) and, when a policy does, either
 // runs the command on the CP (no --address) or relays it to the target dataplane
 // peer (--address = that peer's `connection` connection_id). The interactive
 // terminal (raw mode, stdin/stdout, window-size, signals) is driven entirely by
@@ -33,7 +34,7 @@ func main() {
 	fs := flag.NewFlagSet("remoteshell", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:9443", "control plane UDP address")
 	dataDir := fs.String("data", "/tmp/kscale-ca", "dir holding bootstrap tokens / saved certs")
-	role := fs.String("role", "admin", "identity role (must satisfy the remote_shell policy)")
+	role := fs.String("role", "admin", "identity role (no predefined policy lets any role open a shell)")
 	dpType := fs.String("dp-type", "", "target dataplane type, e.g. popcache (with -address)")
 	address := fs.String("address", "", "target connection_id (from `cli connection list`); empty = run on the control plane")
 	command := fs.String("command", "sh", "command to run")

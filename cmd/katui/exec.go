@@ -40,7 +40,8 @@ type execDoneMsg struct {
 // node: a FRESH admin connection (dialShell), the EXEC magic, then an ExecCommand
 // preamble routed by the node's dp_type + connection_id (the CP ABAC-gates
 // remote_shell and relays to that dataplane peer). The connection must be fresh
-// because the remote_shell policy requires $user.login_time.since < 10s and the CP
+// because a remote_shell policy (none is predefined: a stock CP refuses the shell)
+// can require a recent login through $user.login_time.since and the CP
 // captures login_time per connection auth — the long-lived monitor peer is always
 // past that window. The actual tea.Exec terminal handoff happens in Update on
 // execReadyMsg — Cmds run outside the Update loop, but tea.Exec must be returned

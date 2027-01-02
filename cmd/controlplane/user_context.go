@@ -13,7 +13,7 @@ import (
 // a request may have been allowed by.
 //
 // login_time is a structured time attribute so policies can gate on recency via
-// $user.login_time.since (the remote_shell policy requires login_time.since < 10s). A
+// $user.login_time.since. A
 // plain time.Time attribute has no `.since` sub-field, so the policy would never match.
 // loginAt is the connection's authentication, so a long-lived admin must reconnect to
 // open a shell.

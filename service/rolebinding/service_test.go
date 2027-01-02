@@ -329,7 +329,6 @@ func TestGrantableRolesCannotEscalate(t *testing.T) {
 		{"control_plane", "backup"},
 		{"workload_secret", "apply"},
 		{"node_file", "apply"}, {"container", "apply"}, {"dp_object", "apply"},
-		{"remote_shell", "cplane_execute_command"}, {"remote_shell", "dp_execute_command"},
 	} {
 		if !allowed([]string{"admin"}, a[0], a[1]) {
 			t.Errorf("admin is refused %s %s: the check below proves nothing", a[0], a[1])

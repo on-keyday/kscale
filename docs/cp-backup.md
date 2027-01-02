@@ -28,8 +28,9 @@ Record the flags the CP is started with along with the backup. They are not in i
 the cplane file limits, and the `--backup-recipients` file.
 
 The caller receives ciphertext only and cannot choose the recipient. That protects the
-file wherever it is kept. It does not protect the CP from its admins: an admin can run
-commands on the CP (`cplane_execute_command` of `remote_shell`) and read the CA key there.
+file wherever it is kept. The predefined policies allow nobody to run commands on the CP
+or on a node (`remote_shell`). A policy that allows `cplane_execute_command` hands the CA
+key to whoever it allows.
 
 The CP takes the state at one point in time. Certificate operations and cplane file
 changes wait while it reads the CA's files and the desired state into memory, not while

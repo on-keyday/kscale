@@ -123,7 +123,7 @@ func TestRemoteShellIsRecorded(t *testing.T) {
 		}
 		var log bytes.Buffer
 		handleExecStream(ctx, slog.New(slog.DiscardHandler), service.GateDeps{
-			Controller: access.NewAccessController(predefined.PolicyMap), Resources: predefined.ResourceMap(), Root: root,
+			Controller: access.NewAccessController(shellAllowedForAdmin()), Resources: predefined.ResourceMap(), Root: root,
 			Audit: audit.WithChangeLog(audit.NewLoggerAudit(nil), slog.New(slog.NewTextHandler(&log, nil))),
 		}, dpbroker.New(), stream)
 		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
@@ -203,7 +203,7 @@ func TestCommandWithNonzeroExitIsRecordedAllowed(t *testing.T) {
 	}
 	var log bytes.Buffer
 	handleExecStream(ctx, slog.New(slog.DiscardHandler), service.GateDeps{
-		Controller: access.NewAccessController(predefined.PolicyMap), Resources: predefined.ResourceMap(), Root: root,
+		Controller: access.NewAccessController(shellAllowedForAdmin()), Resources: predefined.ResourceMap(), Root: root,
 		Audit: audit.WithChangeLog(audit.NewLoggerAudit(nil), slog.New(slog.NewTextHandler(&log, nil))),
 	}, dpbroker.New(), stream)
 	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
@@ -354,7 +354,7 @@ func TestRelayToTheNodeIsRecordedAllowed(t *testing.T) {
 	returned := make(chan struct{})
 	go func() {
 		handleExecStream(ctx, slog.New(slog.DiscardHandler), service.GateDeps{
-			Controller: access.NewAccessController(predefined.PolicyMap), Resources: predefined.ResourceMap(), Root: root,
+			Controller: access.NewAccessController(shellAllowedForAdmin()), Resources: predefined.ResourceMap(), Root: root,
 			Audit: audit.WithChangeLog(audit.NewLoggerAudit(nil), slog.New(slog.NewTextHandler(&log, nil))),
 		}, broker, stream)
 		close(returned)

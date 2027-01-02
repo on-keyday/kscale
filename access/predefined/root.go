@@ -2300,19 +2300,6 @@ var PolicyAllowPoPCacheFileDownload = policy.NewAndPolicy("AllowPoPCacheFileDown
 	),
 )
 
-var PolicyAllowRemoteShellCommandExecution = policy.NewAndPolicy("AllowRemoteShellCommandExecution",
-	policy.MustParsePolicy("ResourceIsRemoteShell", "$resource.name == `remote_shell`"),
-	policy.NewOrPolicy("AllowRemoteShellCommandExecutionActions",
-		policy.MustParsePolicy("ActionIsDpExecuteCommand", "$action.name == `dp_execute_command`"),
-		policy.MustParsePolicy("ActionIsCplaneExecuteCommand", "$action.name == `cplane_execute_command`"),
-	),
-	policy.NewAndPolicy("AllowRemoteShellCommandExecution",
-		policy.MustParsePolicy("AdminManagerCanExecuteCommands", "$user.authority.full_name suffix $env.authority.admin.ca.manager."),
-		policy.MustParsePolicy("UserIsAdmin", "$user.roles list_contains `admin`"),
-		policy.MustParsePolicy("FewSecondsAfterLogin", "$user.login_time.since duration_lt `10s`"),
-	),
-)
-
 var PolicyRoleBindingManager = policy.NewAndPolicy("RoleBindingManager",
 	policy.MustParsePolicy("ResourceIsRoleBinding", "$resource.name == `role_binding`"),
 	policy.NewOrPolicy("RoleBindingManagerActions",
@@ -2662,7 +2649,6 @@ func AllowPolicies() []access.Policy {
 		PolicyPopcacheConfigManager,
 		PolicyPopcacheConfigMonitor,
 		PolicyAllowPoPCacheFileDownload,
-		PolicyAllowRemoteShellCommandExecution,
 		PolicyRoleBindingManager,
 		PolicyRoleBindingMonitor,
 		PolicyRouterConfigManager,
@@ -3672,20 +3658,6 @@ var PolicyMap = map[string]map[string]*access.PolicyList{
 			Allow: []access.Policy{
 				PolicyPopcacheConfigManager,
 				PolicyPopcacheConfigMonitor,
-			},
-		},
-	},
-	"remote_shell": map[string]*access.PolicyList{
-		"dp_execute_command": &access.PolicyList{
-			Deny: []access.Policy{},
-			Allow: []access.Policy{
-				PolicyAllowRemoteShellCommandExecution,
-			},
-		},
-		"cplane_execute_command": &access.PolicyList{
-			Deny: []access.Policy{},
-			Allow: []access.Policy{
-				PolicyAllowRemoteShellCommandExecution,
 			},
 		},
 	},

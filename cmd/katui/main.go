@@ -308,7 +308,7 @@ type model struct {
 	reconnAttempt int
 	reconnErr     string // last redial error, shown in the header while reconnecting
 	// dialShell opens a NEW short-lived admin connection for a Monitor remote shell.
-	// The remote_shell ABAC policy gates on $user.login_time.since < 10s and the CP
+	// A remote_shell policy can gate on $user.login_time.since and the CP
 	// captures login_time per connection auth, so the long-lived admin peer that drives
 	// the monitor is always past that window — a shell must ride a freshly-authenticated
 	// connection (opened here, closed when the shell exits). See openShell.
